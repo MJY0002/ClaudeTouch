@@ -1,0 +1,5 @@
+.DS_Store
+*.dmg
+*.pkg
+*.zip
+App/Support/AppIcon.iconset/

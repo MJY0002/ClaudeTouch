@@ -1,0 +1,55 @@
+ClaudeTouch License
+
+Copyright (c) 2026 Maximilian Degen (MJY), https://github.com/MJY0002
+
+"ClaudeTouch" is the name of this project and of the original software by
+Maximilian Degen. The source code is public, but this is NOT an OSI-approved
+open source license (it requires attribution and a rename for modified versions).
+
+1. Free use
+   You may use ClaudeTouch free of charge, for any purpose, and you may copy
+   and redistribute unmodified copies, as long as you follow section 2.
+
+2. Credit (always required)
+   Wherever ClaudeTouch is used, shown, redistributed, or included in another
+   project (as an app, as source code, or as a part of it), the following credit
+   must stay visible and must not be removed or hidden:
+
+       ClaudeTouch by Maximilian Degen (MJY) - https://github.com/MJY0002/ClaudeTouch
+
+   In an app or product this means a place where users can see it (for example
+   an About or Credits screen). In source code or documentation it means this
+   line plus a copy of this license file.
+
+3. No tampering under the original name
+   You may not distribute a changed version of ClaudeTouch under the name
+   "ClaudeTouch", with the original icon, or in a way that suggests it is the
+   original or an official release. You may not remove or change the credit
+   in section 2 or this license.
+
+4. Modified versions
+   You may change the software and share your changed version if ALL of this applies:
+   a) it gets a clearly different name (not "ClaudeTouch" and not confusingly similar);
+   b) it states that it is based on ClaudeTouch and that it was changed;
+   c) it keeps the credit from section 2 with the link to the original;
+   d) it is distributed under the terms of this license.
+
+5. No warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO MERCHANTABILITY, FITNESS FOR A
+   PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHOR BE
+   LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE USE OF THE
+   SOFTWARE. ClaudeTouch uses private macOS interfaces and may stop working
+   after a macOS update.
+
+6. No affiliation
+   ClaudeTouch is an independent project. It is not affiliated with, endorsed by,
+   or sponsored by Anthropic or Apple. "Claude" is a trademark of Anthropic, PBC.
+
+Kurzfassung (Deutsch): Nutzen ist kostenlos. Der Urheber (Maximilian Degen, MJY)
+muss immer sichtbar genannt und verlinkt bleiben, auch wenn die App oder Teile
+davon in anderen Projekten stecken. Veränderte Versionen sind erlaubt, wenn sie
+einen anderen Namen tragen, als Abwandlung gekennzeichnet sind, den Urheber
+verlinken und unter dieser Lizenz stehen. Veränderte Kopien unter dem Namen
+ClaudeTouch oder mit entferntem Credit sind nicht erlaubt. Es gilt der
+englische Text.

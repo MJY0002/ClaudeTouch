@@ -1,0 +1,66 @@
+#!/bin/sh
+# ClaudeTouch-Hook. Claude Code ruft ihn bei jedem Ereignis auf (JSON auf stdin).
+# Schreibt pro Session eine Statusdatei nach
+#   ~/Library/Application Support/ClaudeTouch/sessions/<session_id>.json
+# Gibt nichts aus und endet immer mit 0, beeinflusst Claude Code also nie.
+# Befehlstexte werden maskiert (Schlüssel/Token) und auf 300 Zeichen gekürzt.
+
+JQ=/usr/bin/jq
+[ -x "$JQ" ] || JQ=$(command -v jq) || exit 0
+DIR="${CLAUDETOUCH_DIR:-$HOME/Library/Application Support/ClaudeTouch}/sessions"
+mkdir -p "$DIR" || exit 0
+
+IN=$(cat)
+SID=$(printf '%s' "$IN" | "$JQ" -r '.session_id // empty' 2>/dev/null)
+[ -n "$SID" ] || exit 0
+case "$SID" in *[!A-Za-z0-9-]*) exit 0;; esac      # nur sichere Dateinamen
+F="$DIR/$SID.json"
+
+EV=$(printf '%s' "$IN" | "$JQ" -r '.hook_event_name // empty' 2>/dev/null)
+if [ "$EV" = "SessionEnd" ]; then rm -f "$F"; exit 0; fi
+
+# Der Elternprozess des Hooks ist der claude-Prozess (in P0 gemessen)
+PID=$PPID
+TTY=$(ps -o tty= -p "$PID" 2>/dev/null | tr -d ' ')
+OLD=$(cat "$F" 2>/dev/null)
+printf '%s' "$OLD" | "$JQ" -e 'type=="object"' >/dev/null 2>&1 || OLD='{}'
+NOW=$(date +%s)
+
+printf '%s' "$IN" | "$JQ" -c --argjson old "$OLD" --arg pid "$PID" --arg tty "$TTY" --argjson now "$NOW" '
+  def mask:
+    if type == "string" then
+        gsub("(?<k>(bearer|basic|token)\\s+)[A-Za-z0-9._~+/=-]{6,}"; "\(.k)[REDACTED_SECRET]"; "i")
+      | gsub("(?<k>(password|passwd|pwd|token|secret|api[_-]?key|authorization)\\s*[=:]\\s*)(?!(bearer|basic|token)\\s)[^\\s\"]+"; "\(.k)[REDACTED_SECRET]"; "i")
+      | gsub("sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}"; "[REDACTED_SECRET]")
+      | if length > 300 then .[0:300] + "…" else . end
+    else . end;
+  def summary:
+    (.tool_input // {}) as $t
+    | ($t.command // $t.file_path // $t.path // $t.pattern // $t.url // $t.description // $t.prompt // "")
+    | tostring | mask;
+  . as $in
+  | $old + {
+      session_id: $in.session_id,
+      cwd: ($in.cwd // $old.cwd),
+      pid: ($pid | tonumber),
+      tty: $tty,
+      event: $in.hook_event_name,
+      updated: $now
+    }
+  + ( if   $in.hook_event_name == "SessionStart"     then {state: "idle", started: $now, tool: null, detail: null, error: false}
+      elif $in.hook_event_name == "UserPromptSubmit" then {state: "thinking", task_started: $now, tool: null, detail: null, error: false}
+      elif $in.hook_event_name == "PreToolUse"       then {state: "tool", tool: $in.tool_name, detail: ($in | summary)}
+      elif $in.hook_event_name == "PostToolUse"      then {state: "thinking",
+             error: ( ($in.tool_response | type) == "object"
+                      and (($in.tool_response.is_error // false) or ($in.tool_response.interrupted // false)) )}
+      elif $in.hook_event_name == "PermissionRequest" then {state: "approval", tool: $in.tool_name, detail: ($in | summary)}
+      elif $in.hook_event_name == "Notification" then
+             (($in.message // "") | mask) as $m
+             | if ($m | test("permission|berechtigung|approv"; "i")) then {state: "approval", notification: $m}
+               else {notification: $m} end
+      elif $in.hook_event_name == "PreCompact"       then {state: "compacting"}
+      elif $in.hook_event_name == "Stop"             then {state: "done", finished: $now}
+      else {} end )
+' > "$F.tmp.$$" 2>/dev/null && mv -f "$F.tmp.$$" "$F"
+rm -f "$F.tmp.$$"
+exit 0
