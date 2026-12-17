@@ -1,7 +1,7 @@
 # ClaudeTouch
 
 <p align="center">
-  <img src="Videos/github-hero.gif" alt="Clawd auf der Touch Bar — dieselben Zustände wie im Launch-Video (Idle → Denkt → Tool → Freigabe → Fertig)" width="640" />
+  <img src="Videos/github-hero.gif" alt="Clawd auf der Touch Bar — dieselben Zustände wie im Launch-Video (Idle → Denkt → Tool → Freigabe → Fertig)" width="520" />
 </p>
 
 Native macOS-App für MacBook Pro **mit Touch Bar**: laufende [Claude Code](https://docs.anthropic.com/en/docs/claude-code)-Sessions werden als Pixel-Figur **Clawd** auf der Leiste sichtbar — Idle, Denkt, Tool, Freigabe nötig, Fertig. Freigeben, ablehnen und Slash-Befehle ohne zurück in den Terminal-Tab zu springen.
