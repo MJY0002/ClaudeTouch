@@ -1,8 +1,17 @@
 # ClaudeTouch
 
-Native macOS-App: Claude-Code-Sessions als Clawd auf der Touch Bar.
+<p align="center">
+  <img src="Videos/github-hero.gif" alt="Clawd auf der Touch Bar — denkt, während Claude Code arbeitet" width="800" />
+</p>
 
-**Lizenz:** [ClaudeTouch Source License](LICENSE) (Credit + Rename bei Änderungen) · Unabhängiges Projekt, nicht mit Anthropic verbunden. „Claude“ ist eine Marke von Anthropic, PBC. Keine Garantie. Keine OSI-Open-Source-Lizenz.
+Native macOS-App für MacBook Pro **mit Touch Bar**: laufende [Claude Code](https://docs.anthropic.com/en/docs/claude-code)-Sessions werden als Pixel-Figur **Clawd** auf der Leiste sichtbar — Idle, Denkt, Tool, Freigabe nötig, Fertig. Freigeben, ablehnen und Slash-Befehle ohne zurück in den Terminal-Tab zu springen.
+
+**Download:** [Latest (stabil)](https://github.com/MJY0002/ClaudeTouch/releases/latest) · [Untested / Dev](https://github.com/MJY0002/ClaudeTouch/releases/tag/v0.1.0-untested.1)  
+Voraussetzung: MacBook Pro mit Touch Bar · Apple Silicon für Untested · Bedienungshilfen erlauben · Gatekeeper: Rechtsklick → Öffnen.
+
+**Lizenz:** [ClaudeTouch Source License](LICENSE) (Credit + Rename bei Änderungen) · Unabhängiges Projekt von **MJY**, nicht mit Anthropic verbunden. „Claude“ ist eine Marke von Anthropic, PBC. Keine Garantie. Keine OSI-Open-Source-Lizenz.
+
+---
 
 ## Ordner
 
@@ -19,7 +28,7 @@ Native macOS-App: Claude-Code-Sessions als Clawd auf der Touch Bar.
 | **Latest** (z. B. `v0.1.0`) | Stabile App `ClaudeTouch` | Nur nach Freigabe aus `Release/` |
 | **Pre-release / Untested** (`vX.Y.Z-untested.N`) | **ClaudeTouch Dev** (DMG + PKG) | Auf Wunsch: frischer `Developer/`-Stand zum Ausprobieren |
 
-Untested-Builds sind **ad-hoc signiert, nicht notarisiert**, aktuell **nur Apple Silicon**, eigene Bundle-ID (`de.mjy.claudetouch.dev`) — parallel zur stabilen App. Gatekeeper: Rechtsklick → Öffnen. Bedienungshilfen erlauben.
+Untested-Builds sind **ad-hoc signiert, nicht notarisiert**, aktuell **nur Apple Silicon**, eigene Bundle-ID (`de.mjy.claudetouch.dev`) — parallel zur stabilen App.
 
 ```bash
 # Lokal DMG+PKG erzeugen
@@ -51,3 +60,7 @@ cd Release/App && ./build.sh release
 ```
 
 Build-Ausgabe liegt unter `~/Library/Caches/ClaudeTouch/build/` (außerhalb von iCloud).
+
+---
+
+ClaudeTouch Source License · **MJY** · [github.com/MJY0002/ClaudeTouch](https://github.com/MJY0002/ClaudeTouch)
