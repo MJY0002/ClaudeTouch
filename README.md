@@ -1,113 +1,66 @@
 # ClaudeTouch
 
-**Deutsch** | [English](#english)
+<p align="center">
+  <img src="Videos/github-hero.gif" alt="Clawd auf der Touch Bar — denkt, während Claude Code arbeitet" width="800" />
+</p>
 
-ClaudeTouch zeigt auf der Touch Bar deines MacBook Pro, was Claude Code gerade tut: als kleiner orangefarbener Pixel-Funke namens Clawd. Dazu gibt es Tasten, mit denen du Befehle wie `/clear` oder `/compact` ohne Tastatur schickst.
+Native macOS-App für MacBook Pro **mit Touch Bar**: laufende [Claude Code](https://docs.anthropic.com/en/docs/claude-code)-Sessions werden als Pixel-Figur **Clawd** auf der Leiste sichtbar — Idle, Denkt, Tool, Freigabe nötig, Fertig. Freigeben, ablehnen und Slash-Befehle ohne zurück in den Terminal-Tab zu springen.
 
-## Warum es das gibt
+**Download:** [Latest (stabil)](https://github.com/MJY0002/ClaudeTouch/releases/latest) · [Untested / Dev](https://github.com/MJY0002/ClaudeTouch/releases/tag/v0.1.0-untested.1)  
+Voraussetzung: MacBook Pro mit Touch Bar · Apple Silicon für Untested · Bedienungshilfen erlauben · Gatekeeper: Rechtsklick → Öffnen.
 
-Wenn mehrere Claude-Code-Sessions im Terminal laufen, schaut man oft in andere Apps. Dann bleibt eine Freigabe-Anfrage unbemerkt liegen, und die Session wartet. Gleichzeitig ist die Touch Bar bei vielen Mac-Nutzern ungenutzt. ClaudeTouch löst beides: Man sieht auf einen Blick, ob eine Session denkt, ein Tool ausführt, fertig ist oder auf eine Freigabe wartet, und die Touch Bar wird wieder nützlich.
-
-## Was es kann
-
-- Zustand jeder Session: Idle, Denkt, Tool läuft, Freigabe nötig, Fertig
-- Clawd auf der Leiste, dazu Menüleistenfenster mit Sessionliste und Schnelleinstellungen
-- Eigene Shortcut-Tasten für Slash-Befehle
-- Optionaler Ton bei einer neuen Freigabe
-- Deutsch und Englisch
-
-## Voraussetzungen
-
-- MacBook Pro mit Touch Bar
-- Claude Code im Terminal
-- macOS 13 oder neuer. Getestet ist nur ein MacBook Pro 13" M2 mit macOS 27.3. Ältere macOS-Versionen und Intel-Macs sind gebaut, aber nicht getestet.
-- Die App braucht die Erlaubnis „Bedienungshilfen“, damit die Tasten in die vordere App tippen können.
-
-## Installation
-
-1. Lade das DMG, das PKG oder die ZIP unter „Releases“ herunter.
-2. Die App ist nicht von Apple notarisiert, weil sie kostenlos und ohne Developer-ID angeboten wird. Öffne sie beim ersten Mal per Rechtsklick > Öffnen, oder wähle unter Systemeinstellungen > Datenschutz & Sicherheit „Trotzdem öffnen“.
-3. Beim ersten Start fragt ClaudeTouch um Erlaubnis, einen Hook in `~/.claude/settings.json` einzutragen. Vorher wird ein Backup angelegt, nur eigene Einträge werden ergänzt, und „Entfernen“ nimmt genau diese wieder heraus.
-
-## Datenschutz
-
-Alles bleibt auf deinem Mac. Der Hook schreibt Statusdateien nach `~/Library/Application Support/ClaudeTouch`. Befehlstexte werden maskiert (Schlüssel, Tokens) und gekürzt. Es gibt keine Netzwerkzugriffe und keine Analyse-Daten. Unter Einstellungen > „Logs exportieren…“ lässt sich ein ZIP für Fehlermeldungen erzeugen. Das Log enthält Projektnamen.
-
-## Aus dem Quellcode bauen
-
-```
-cd App
-./build.sh            # Dev-Build
-./build.sh release    # universal (arm64 + Intel), ZIP
-./make-dmg.sh         # DMG
-./make-pkg.sh         # PKG
-```
-
-Es reichen die Command Line Tools, ein Xcode-Projekt gibt es nicht.
-
-## Hinweis
-
-ClaudeTouch nutzt private macOS-Schnittstellen für die systemweite Touch Bar (wie Pock und MTMR). Nach einem macOS-Update kann es aufhören zu funktionieren. Für den App Store ist es deshalb nicht geeignet. Das Projekt ist unabhängig und nicht mit Anthropic oder Apple verbunden.
-
-## Lizenz und Credits
-
-Die Nutzung ist kostenlos. Der Urheber muss immer sichtbar genannt und verlinkt bleiben, auch wenn die App oder Teile davon in andere Projekte eingebaut werden. Veränderte Versionen sind erlaubt, wenn sie einen anderen Namen tragen, als Abwandlung gekennzeichnet sind und mich verlinken. Der Quellcode ist öffentlich, die Lizenz ist aber keine anerkannte Open-Source-Lizenz. Alle Bedingungen stehen in [LICENSE](LICENSE).
-
-> ClaudeTouch by Maximilian Degen (MJY) - https://github.com/MJY0002/ClaudeTouch
+**Lizenz:** [ClaudeTouch Source License](LICENSE) (Credit + Rename bei Änderungen) · Unabhängiges Projekt von **MJY**, nicht mit Anthropic verbunden. „Claude“ ist eine Marke von Anthropic, PBC. Keine Garantie. Keine OSI-Open-Source-Lizenz.
 
 ---
 
-## English
+## Ordner
 
-ClaudeTouch shows on your MacBook Pro's Touch Bar what Claude Code is doing, as a small orange pixel creature called Clawd. It also adds buttons that send commands like `/clear` or `/compact` without touching the keyboard.
+| Ordner | Bedeutung |
+|---|---|
+| **`Developer/`** | Aktive Arbeit. Hier wird entwickelt, gebaut, getestet. |
+| **`Release/`** | Reifer Stand für `/Applications/ClaudeTouch.app`. Nur aktualisieren, wenn etwas **release-fertig** ist. |
+| `Plan/`, `PRODUCT.md`, `P0/`, … | Gemeinsame Pläne und Nachweise (nicht „Code-Stand“). |
 
-### Why it exists
+## Releases auf GitHub
 
-With several Claude Code sessions in the terminal, you often look at other apps, and a permission request sits unnoticed while the session waits. Many Macs also leave the Touch Bar unused. ClaudeTouch solves both: you see at a glance whether a session is thinking, running a tool, done, or waiting for approval, and the Touch Bar becomes useful again.
+| Kanal | Was | Wann |
+|---|---|---|
+| **Latest** (z. B. `v0.1.0`) | Stabile App `ClaudeTouch` | Nur nach Freigabe aus `Release/` |
+| **Pre-release / Untested** (`vX.Y.Z-untested.N`) | **ClaudeTouch Dev** (DMG + PKG) | Auf Wunsch: frischer `Developer/`-Stand zum Ausprobieren |
 
-### Features
+Untested-Builds sind **ad-hoc signiert, nicht notarisiert**, aktuell **nur Apple Silicon**, eigene Bundle-ID (`de.mjy.claudetouch.dev`) — parallel zur stabilen App.
 
-- State of every session: idle, thinking, running a tool, needs approval, done
-- Clawd on the bar, plus a menu bar window with the session list and quick settings
-- Your own shortcut keys for slash commands
-- Optional sound on a new approval request
-- German and English
+```bash
+# Lokal DMG+PKG erzeugen
+cd Developer/App && ./publish-untested.sh
 
-### Requirements
-
-- MacBook Pro with a Touch Bar
-- Claude Code in the terminal
-- macOS 13 or newer. Only a 13" M2 MacBook Pro on macOS 27.3 has been tested. Older macOS versions and Intel Macs are built but untested.
-- The app needs the Accessibility permission so the keys can type into the front app.
-
-### Install
-
-1. Download the DMG, PKG or ZIP from "Releases".
-2. The app is not notarized by Apple because it is free and has no Developer ID. Open it the first time with right-click > Open, or choose "Open Anyway" under System Settings > Privacy & Security.
-3. On first launch ClaudeTouch asks permission to add a hook to `~/.claude/settings.json`. A backup is made first, only its own entries are added, and "Remove" takes exactly those out again.
-
-### Privacy
-
-Everything stays on your Mac. The hook writes status files to `~/Library/Application Support/ClaudeTouch`. Command text is masked (keys, tokens) and shortened. There is no network access and no analytics. Settings > "Export logs…" creates a ZIP for bug reports. The log contains project names.
-
-### Build from source
-
-```
-cd App
-./build.sh            # dev build
-./build.sh release    # universal (arm64 + Intel), ZIP
-./make-dmg.sh         # DMG
-./make-pkg.sh         # PKG
+# Bauen und als GitHub Pre-Release hochladen (braucht: gh auth login)
+cd Developer/App && ./publish-untested.sh upload
 ```
 
-The Command Line Tools are enough, there is no Xcode project.
+## Arbeitsregel
 
-### Notice
+1. **Immer in `Developer/` arbeiten**, außer der Auftrag lautet ausdrücklich „nach Release übernehmen“.
+2. **Features erst vorschlagen**, dann nach deiner OK umsetzen (siehe `Developer/FEATURE-VORSCHLAEGE.md`).
+3. Wenn ein Stand reif ist: `Developer/App` → `Release/App` übernehmen, Release bauen und nach `/Applications` installieren.
 
-ClaudeTouch uses private macOS interfaces for the system-wide Touch Bar (like Pock and MTMR). It may stop working after a macOS update and is not suitable for the App Store. The project is independent and not affiliated with Anthropic or Apple.
+## Bauen
 
-### License and credits
+```bash
+# Entwicklung (Bundle-ID …claudetouch.dev → „ClaudeTouch Dev“)
+cd Developer/App && ./build.sh
+cd Developer/App && ./build.sh install
 
-Use is free. The author must always stay visibly credited and linked, also when the app or parts of it are built into other projects. Modified versions are allowed if they get a different name, are marked as modified, and link back to me. The source code is public, but the license is not an OSI-approved open source license. All terms are in [LICENSE](LICENSE).
+# Release-Kandidat aus Developer testen
+cd Developer/App && ./build.sh release
 
-> ClaudeTouch by Maximilian Degen (MJY) - https://github.com/MJY0002/ClaudeTouch
+# Was wirklich shippt: aus Release/
+cd Release/App && ./build.sh release
+# dann ditto nach /Applications/ClaudeTouch.app + codesign de.mjy.claudetouch
+```
+
+Build-Ausgabe liegt unter `~/Library/Caches/ClaudeTouch/build/` (außerhalb von iCloud).
+
+---
+
+ClaudeTouch Source License · **MJY** · [github.com/MJY0002/ClaudeTouch](https://github.com/MJY0002/ClaudeTouch)
