@@ -1,0 +1,15 @@
+.DS_Store
+**/.DS_Store
+.cursor/
+.impeccable/
+*.swp
+*~
+
+# Große lokale Video-Exporte (bleiben auf der Platte, nicht im Repo)
+Videos/export/*.mp4
+Videos/export/*.mov
+
+# Build-Artefakte (liegen unter ~/Library/Caches/ClaudeTouch)
+*.dmg
+*.pkg
+*.sha256

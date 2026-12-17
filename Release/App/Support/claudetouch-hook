@@ -1,0 +1,144 @@
+#!/bin/sh
+# ClaudeTouch-Hook. Claude Code ruft ihn bei jedem Ereignis auf (JSON auf stdin).
+# Schreibt pro Session eine Statusdatei nach
+#   ~/Library/Application Support/ClaudeTouch/sessions/<session_id>.json
+# Gibt nichts aus und endet immer mit 0, beeinflusst Claude Code also nie.
+# Befehlstexte werden maskiert (Schlüssel/Token) und auf 300 Zeichen gekürzt.
+
+JQ=/usr/bin/jq
+[ -x "$JQ" ] || JQ=$(command -v jq) || exit 0
+DIR="${CLAUDETOUCH_DIR:-$HOME/Library/Application Support/ClaudeTouch}/sessions"
+mkdir -p "$DIR" || exit 0
+
+IN=$(cat)
+SID=$(printf '%s' "$IN" | "$JQ" -r '.session_id // empty' 2>/dev/null)
+[ -n "$SID" ] || exit 0
+case "$SID" in *[!A-Za-z0-9-]*) exit 0;; esac      # nur sichere Dateinamen
+F="$DIR/$SID.json"
+
+EV=$(printf '%s' "$IN" | "$JQ" -r '.hook_event_name // empty' 2>/dev/null)
+# Nur bekannte Claude-Code-Ereignisse (abweichende Schreibweisen von Fremd-Hosts ignorieren)
+case "$EV" in
+  SessionStart|SessionEnd|UserPromptSubmit|PreToolUse|PostToolUse|PermissionRequest|Notification|Stop|PreCompact|SubagentStart|SubagentStop) ;;
+  *) exit 0 ;;
+esac
+
+if [ "$EV" = "SessionEnd" ]; then rm -f "$F"; exit 0; fi
+
+# Kurze Sperre gegen gleichzeitige Hooks derselben Session (verwaistes Lock nach Absturz übernehmen)
+LOCK="$DIR/.$SID.lock"
+i=0
+while ! mkdir "$LOCK" 2>/dev/null; do
+  i=$((i + 1))
+  if [ "$i" -gt 50 ]; then
+    MTIME=$(stat -f %m "$LOCK" 2>/dev/null || echo 0)
+    NOW=$(date +%s)
+    if [ $((NOW - MTIME)) -gt 5 ]; then
+      rmdir "$LOCK" 2>/dev/null
+      i=0
+      continue
+    fi
+    break
+  fi
+  sleep 0.02
+done
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
+# PID: lieber den echten Session-Prozess mit --session-id, nie bg-spare / bg-pty-host
+PID=$PPID
+if command -v pgrep >/dev/null 2>&1; then
+  REAL=$(pgrep -f -- "--session-id ${SID}" 2>/dev/null | head -n 1)
+  [ -n "$REAL" ] && PID=$REAL
+fi
+CMD=$(ps -o command= -p "$PID" 2>/dev/null | tr -d '\n')
+case "$CMD" in
+  *bg-spare*|*bg-pty-host*|*daemon\ run*)
+    # Vorherige gute PID behalten, falls vorhanden
+    OLD_PID=$(cat "$F" 2>/dev/null | "$JQ" -r '.pid // empty' 2>/dev/null)
+    if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+      OLD_CMD=$(ps -o command= -p "$OLD_PID" 2>/dev/null)
+      case "$OLD_CMD" in
+        *bg-spare*|*bg-pty-host*|*daemon\ run*|grok-agents*|cursor-agent*) ;;
+        *) PID=$OLD_PID; CMD=$OLD_CMD ;;
+      esac
+    fi
+    ;;
+esac
+
+TTY=$(ps -o tty= -p "$PID" 2>/dev/null | tr -d ' ')
+KIND=${CLAUDE_CODE_SESSION_KIND:-}
+# Hintergrund-Agent: eigene Session-ID + --agent, oder Session-Kind bg
+AGENT=0
+case "$CMD" in *"--session-id ${SID}"*"--agent"*|*"--agent"*"--session-id ${SID}"*) AGENT=1 ;; esac
+[ "$KIND" = "bg" ] && case "$CMD" in *"--session-id"*) AGENT=1 ;; esac
+LAUNCHED_BY=${CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS:-}
+
+OLD=$(cat "$F" 2>/dev/null)
+printf '%s' "$OLD" | "$JQ" -e 'type=="object"' >/dev/null 2>&1 || OLD='{}'
+NOW=$(date +%s)
+
+printf '%s' "$IN" | "$JQ" -c \
+  --argjson old "$OLD" \
+  --arg pid "$PID" \
+  --arg tty "$TTY" \
+  --argjson now "$NOW" \
+  --arg kind "$KIND" \
+  --argjson agent "$AGENT" \
+  --arg launched_by "$LAUNCHED_BY" '
+  def mask:
+    if type == "string" then
+        gsub("(?<k>(bearer|basic|token)\\s+)[A-Za-z0-9._~+/=-]{6,}"; "\(.k)[REDACTED_SECRET]"; "i")
+      | gsub("(?<k>(password|passwd|pwd|token|secret|api[_-]?key|authorization)\\s*[=:]\\s*)(?!(bearer|basic|token)\\s)[^\\s\"]+"; "\(.k)[REDACTED_SECRET]"; "i")
+      | gsub("sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}"; "[REDACTED_SECRET]")
+      | if length > 300 then .[0:300] + "…" else . end
+    else . end;
+  def summary:
+    (.tool_input // {}) as $t
+    | ($t.command // $t.file_path // $t.path // $t.pattern // $t.url // $t.description // $t.prompt // "")
+    | tostring | mask;
+  . as $in
+  | ($old.active_agents // {}) as $agents
+  | $old + {
+      session_id: $in.session_id,
+      cwd: ($in.cwd // $old.cwd),
+      pid: ($pid | tonumber),
+      tty: $tty,
+      event: $in.hook_event_name,
+      updated: $now,
+      session_kind: (if $kind != "" then $kind else ($old.session_kind // null) end),
+      agent_session: (($agent == 1) or ($old.agent_session // false)),
+      launched_by: (if $launched_by != "" and $launched_by != "," then $launched_by else ($old.launched_by // null) end)
+    }
+  + ( if   $in.hook_event_name == "SessionStart"     then {state: "idle", started: $now, tool: null, detail: null, error: false, source: ($in.source // null)}
+      elif $in.hook_event_name == "UserPromptSubmit" then {state: "thinking", task_started: $now, tool: null, detail: null, error: false}
+      elif $in.hook_event_name == "PreToolUse"       then {state: "tool", tool: $in.tool_name, detail: ($in | summary)}
+      elif $in.hook_event_name == "PostToolUse"      then {state: "thinking",
+             error: ( ($in.tool_response | type) == "object"
+                      and (($in.tool_response.is_error // false) or ($in.tool_response.interrupted // false)) )}
+      elif $in.hook_event_name == "PermissionRequest" then {state: "approval", tool: $in.tool_name, detail: ($in | summary)}
+      elif $in.hook_event_name == "Notification" then
+             (($in.message // "") | mask) as $m
+             | if ($m | test("permission|berechtigung|approv"; "i")) then {state: "approval", notification: $m}
+               else {notification: $m} end
+      elif $in.hook_event_name == "PreCompact"       then {state: "compacting"}
+      elif $in.hook_event_name == "Stop"             then {state: "done", finished: $now}
+      elif $in.hook_event_name == "SubagentStart" then
+             (($in.agent_id // "") | tostring) as $aid
+             | {agent_type: ($in.agent_type // null),
+                active_agents: (if $aid == "" then $agents else ($agents + {($aid): {type: ($in.agent_type // ""), started: $now}}) end),
+                subagent_count: ((if $aid == "" then $agents else ($agents + {($aid): true}) end) | length)}
+      elif $in.hook_event_name == "SubagentStop" then
+             (($in.agent_id // "") | tostring) as $aid
+             | (($agents | if $aid == "" then . else del(.[$aid]) end)) as $next
+             | {active_agents: $next, subagent_count: ($next | length),
+                agent_type: ($in.agent_type // $old.agent_type // null)}
+      else {} end )
+' > "$F.tmp.$$" 2>/dev/null && mv -f "$F.tmp.$$" "$F"
+rm -f "$F.tmp.$$"
+
+# Fertige reine Hintergrund-Agenten-Sessions wegräumen (kein eigener Funke mehr)
+if [ "$EV" = "Stop" ] && [ "$AGENT" = "1" ]; then
+  rm -f "$F"
+fi
+
+exit 0

@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClaudeTouch Release-Videos</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0e0e10; color: #ecebe8; font: 15px/1.5 -apple-system, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  header { max-width: 1240px; margin: 0 auto; padding: 40px 24px 8px; }
+  h1 { margin: 0 0 6px; font-size: 28px; letter-spacing: -0.01em; }
+  header p { margin: 0; color: #a7a49e; max-width: 70ch; }
+  .row { max-width: 1240px; margin: 0 auto; padding: 24px; display: flex; flex-wrap: wrap; gap: 28px; justify-content: center; }
+  .card { width: 340px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { margin: 0; font-size: 17px; }
+  .card .meta { color: #a7a49e; font-size: 13px; margin: 0; }
+  .frame { position: relative; width: 340px; aspect-ratio: 9 / 16; border-radius: 22px; overflow: hidden; background: #000; box-shadow: 0 0 0 1px #2a2a2e; }
+  canvas { width: 100%; height: 100%; display: block; }
+  .ctl { display: flex; align-items: center; gap: 10px; }
+  .ctl button { background: #232327; color: #ecebe8; border: 1px solid #34343a; border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; min-width: 74px; }
+  .ctl button:hover { background: #2c2c31; }
+  .ctl button:focus-visible, .ctl input:focus-visible { outline: 2px solid #d77757; outline-offset: 2px; }
+  .ctl input[type=range] { flex: 1; accent-color: #d77757; }
+  .ctl time { font-variant-numeric: tabular-nums; color: #a7a49e; font-size: 13px; min-width: 70px; text-align: right; }
+  .cap { background: #17171a; border: 1px solid #2a2a2e; border-radius: 10px; padding: 10px 12px; font-size: 13px; color: #cfccc6; }
+  .cap b { color: #ecebe8; }
+  .all { max-width: 1240px; margin: 0 auto; padding: 0 24px; }
+  .all button { background: #d77757; color: #1a1512; border: 0; border-radius: 8px; padding: 8px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+  .notes { max-width: 1240px; margin: 0 auto; padding: 8px 24px 56px; color: #a7a49e; }
+  .notes h3 { color: #ecebe8; font-size: 16px; margin: 20px 0 6px; }
+  .notes ul { margin: 0; padding-left: 20px; }
+  @media (prefers-reduced-motion: reduce) { .frame { outline: 1px dashed #555; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>ClaudeTouch: Release-Videos</h1>
+  <p>Ein Launchvideo und drei Alternativen im Hochformat 9:16 für TikTok und Instagram Reels. Jeder Clip ist eine reine Funktion der Zeit, also immer gleich abspielbar. Clawd ist aus der Pixelgeometrie der App nachgebaut, die Touch Bar ist eine gezeichnete Attrappe.</p>
+</header>
+<div class="all"><button id="playall" type="button">Alle neu starten</button></div>
+<div class="row" id="row"></div>
+<div class="notes">
+  <h3>Vor dem Posten</h3>
+  <ul>
+    <li>Das ist eine Vorschau im Browser, noch keine MP4-Datei. Für TikTok und Reels brauchst du ein Video: Bildschirmaufnahme der Vorschau oder ein Render mit <code>hyperframes</code>, das ich auf Wunsch einrichte.</li>
+    <li>Die Texte behaupten nur, was die App kann. Getestet ist ein MacBook Pro 13&quot; M2 mit macOS 27.3. Das gehört in die Caption.</li>
+    <li>Der Name &bdquo;Claude&ldquo; ist markenrechtlich ungeprüft. Die Endkarte nennt deshalb: &bdquo;Unabhängig, nicht von Anthropic.&ldquo;</li>
+    <li>Wichtige Inhalte liegen im Bereich 150 bis 1500 px von 1920, damit die Oberfläche von TikTok sie nicht verdeckt.</li>
+    <li>Die Easing-Kurven entsprechen GSAP (<code>back.out</code>, <code>expo.out</code>, <code>power4.inOut</code>), sind aber ohne Bibliothek nachgebaut.</li>
+  </ul>
+</div>
+
+<script>
+"use strict";
+const W = 1080, H = 1920;
+const SANS = '-apple-system, "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif';
+const MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+const ORANGE = "#D77757", SHADE = "#A0543A";
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const prog = (t, a, d) => clamp((t - a) / d);
+const E = {
+  outCubic: t => 1 - Math.pow(1 - t, 3),
+  outExpo: t => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t)),
+  outBack: (t, s = 2) => 1 + (s + 1) * Math.pow(t - 1, 3) + s * Math.pow(t - 1, 2),
+  inOutQuart: t => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2),
+};
+
+const STATE_LABEL = { idle: "Idle", thinking: "Denkt", tool: "Tool läuft", approval: "Freigabe nötig", done: "Fertig" };
+const ORDER = ["idle", "thinking", "tool", "approval", "done"];
+
+/* ---------- Zeichenhelfer ---------- */
+function rr(ctx, x, y, w, h, r, fill, stroke, lw = 2) {
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+function T(ctx, s, x, y, size, col, o = {}) {
+  ctx.save();
+  ctx.globalAlpha = o.a ?? 1; ctx.fillStyle = col;
+  ctx.textAlign = o.align || "center"; ctx.textBaseline = "middle";
+  const fam = o.mono ? MONO : SANS, wt = o.w || 700;
+  ctx.font = `${wt} ${size}px ${fam}`;
+  const lines = String(s).split("\n");
+  let sz = size;
+  if (o.maxW) {
+    const m = Math.max(...lines.map(l => ctx.measureText(l).width));
+    if (m > o.maxW) { sz = size * o.maxW / m; ctx.font = `${wt} ${sz}px ${fam}`; }
+  }
+  const lh = (o.lh || 1.12) * sz;
+  lines.forEach((l, i) => ctx.fillText(l, x, y + (i - (lines.length - 1) / 2) * lh));
+  ctx.restore();
+}
+/* Text blendet ein (von unten) und aus */
+function caption(ctx, lines, t, t0, t1, y, size, col, o = {}) {
+  const a = E.outCubic(prog(t, t0, 0.4)) * (1 - prog(t, t1 - 0.3, 0.3));
+  if (a <= 0) return;
+  T(ctx, lines, 540, y + (1 - E.outCubic(prog(t, t0, 0.4))) * 24, size, col, { ...o, a });
+}
+
+/* ---------- Clawd: 24x16-Raster nach Clawd.swift ----------
+   Mit o.app zeichnet clawd() genau wie die App (clawdApp unten): Hüpfer mit Schwerkraft, Ausrufezeichen,
+   Denkpunkte, Hüpfer und Glühen beim Aufsetzen der Brille. Ohne o.app bleibt der bisherige Weg,
+   den die Clips A, B und C nutzen, damit sie unverändert rendern. */
+function clawd(ctx, x, y, u, state, t, s0, o = {}) {
+  if (o.app) return clawdApp(ctx, x, y, u, clawdPose(clawdTrack({ states: [[s0, state]] }), t));
+  const s = Math.max(0, t - s0);
+  let hop = 0;
+  if (state === "approval" && s < 0.45) { const k = s / 0.45; hop = 3 * 4 * k * (1 - k); }
+  const glow = state === "done" ? Math.max(0, 1 - s / 1.2) : 0;
+  const oy = y - hop * u;
+  const px = (gx, gy, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x + gx * u), Math.round(oy + gy * u), Math.ceil(w * u), Math.ceil(h * u)); };
+
+  if (glow > 0) rr(ctx, x - 4 * u / 1.5, oy - 2 * u / 1.5, 24 * u + 8 * u / 1.5, 16 * u + 4 * u / 1.5, 8 * u / 1.5, `rgba(215,119,87,${0.30 * glow})`);
+
+  const idleSquash = state === "idle" && (t % 2.4) < 0.18 ? 1 : 0;
+  const by = idleSquash;
+  const walking = state === "tool", stepA = Math.floor(t * 8) % 2 === 0;
+  [4, 8, 14, 18].forEach((lx, i) => {
+    const lifted = walking && ((i % 2 === 0) === stepA);
+    const top = 12 + by + (lifted ? 1 : 0);
+    px(lx, top, 2, Math.max(1, 16 - top - (lifted ? 1 : 0)), ORANGE);
+  });
+  const waving = state === "approval", waveA = Math.floor(t * 5) % 2 === 0;
+  px(4, by, 16, 12, ORANGE);
+  px(0, 4 + by + (waving && waveA ? -2 : 0), 4, 4, ORANGE);
+  px(20, 4 + by + (waving && !waveA ? -2 : 0), 4, 4, ORANGE);
+
+  const eyeY = 2 + by;
+  if (state === "done") {
+    const p = Math.min(1, s / 0.45);
+    const drop = Math.floor(((1 - p) * 10) / 2) * 2;
+    const gy = eyeY - 1 - drop;
+    px(4, gy, 16, 1, "#000"); px(5, gy, 5, 3, "#000"); px(14, gy, 5, 3, "#000");
+    [6, 8, 15, 17].forEach(wx => px(wx, gy + 1, 1, 1, "#fff"));
+  } else {
+    const blink = state !== "approval" && (t % 3.7) < 0.12;
+    let dx = 0, dy = 0;
+    if (state === "thinking") { dx = Math.floor(s / 0.8) % 2 === 0 ? -1 : 1; dy = -1; }
+    if (state === "approval") dy = -1;
+    [6, 16].forEach(e => { if (blink) px(e + dx, eyeY + 1, 2, 1, "#000"); else px(e + dx, eyeY + dy, 2, 2, "#000"); });
+  }
+  if (state === "thinking") {
+    const lit = Math.floor(t * 3) % 4;
+    for (let i = 0; i < 3; i++) px(26 + i * 2, 11, 1.4, 1.4, i < lit ? "#d9d9d9" : "#4d4d4d");
+  }
+  if (state === "approval" && Math.floor(t * 4) % 2 === 0) {
+    px(26, 1, 2, 7, "#FFCC33"); px(26, 10, 2, 2, "#FFCC33");
+  }
+}
+
+/* ---------- Clawd genau nach Clawd.swift ----------
+   Eine Pose ist eine reine Funktion der Zeit. Ereignisse (Zustandswechsel, Hüpfer, Glühen, Augenkneifen,
+   Fehler, Fressen, neue Session) werden so ausgewertet wie Clawd.step() bei 60 Hz, nur geschlossen gerechnet.
+   Werte aus Clawd.swift: Hüpfer v = √(2·900·h) bei 900 pt/s², Glühen −2,2/s, Badge-Pop −4/s,
+   Fehler 1,6 s, Brille 0,45 s in 2-Pixel-Schritten, danach hop(3) und Glühen 0,8. */
+const fmod = (a, n) => ((a % n) + n) % n;
+const snapH = v => Math.round(v * 2) / 2;                  // snap() in Clawd.swift: halbe pt (Gerätepixel)
+const hash01 = (a, b = 0, c = 0) => {                       // fester Zufall statt CGFloat.random
+  let h = (Math.imul(a | 0, 73856093) ^ Math.imul(b | 0, 19349663) ^ Math.imul(c | 0, 83492791)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0; h = Math.imul(h ^ (h >>> 13), 3266489909) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+/* Gedämpfte Feder (Steifigkeit k, Dämpfung c) geschlossen gelöst: [x, v] nach s Sekunden */
+function spring(x0, v0, tx, k, c, s) {
+  const w = Math.sqrt(k), z = c / (2 * w), A = x0 - tx;
+  if (Math.abs(z - 1) < 0.01) { const B = v0 + w * A, e = Math.exp(-w * s); return [tx + (A + B * s) * e, (B - w * (A + B * s)) * e]; }
+  if (z < 1) {
+    const wd = w * Math.sqrt(1 - z * z), B = (v0 + z * w * A) / wd, e = Math.exp(-z * w * s), cs = Math.cos(wd * s), sn = Math.sin(wd * s);
+    return [tx + e * (A * cs + B * sn), e * ((B * wd - z * w * A) * cs - (A * wd + z * w * B) * sn)];
+  }
+  const q = Math.sqrt(z * z - 1), r1 = -w * (z - q), r2 = -w * (z + q), C2 = (v0 - r1 * A) / (r2 - r1), C1 = A - C2;
+  return [tx + C1 * Math.exp(r1 * s) + C2 * Math.exp(r2 * s), C1 * r1 * Math.exp(r1 * s) + C2 * r2 * Math.exp(r2 * s)];
+}
+/* Ereignisse einer Einstellung vorbereiten. Zeiten in Sekunden; was die App selbst auslöst, kommt dazu:
+   Freigabe -> hop(4); Freigabe vorbei -> flyBack (Glühen 1, Badge-Pop, Kneifen 0,9 s);
+   Fertig -> nach 0,45 s hop(3) und Glühen 0,8; Fehler -> hop(1,5). */
+function clawdTrack(ev) {
+  const by = (a, b) => a[0] - b[0], L = k => (ev[k] || []).map(e => (Array.isArray(e) ? e.slice() : [e]));
+  const states = (ev.states || [[-99, "idle"]]).map(e => e.slice()).sort(by);
+  const hops = L("hops"), glows = L("glows"), pops = L("pops"), squints = L("squints"), waves = L("waves"), sads = L("sads"), chomps = L("chomps");
+  states.forEach(([e, s], i) => {
+    const prev = i ? states[i - 1][1] : null, next = states[i + 1];
+    if (s === "approval" && prev !== "approval") hops.push([e, 4]);
+    if (prev === "approval" && s !== "approval") { glows.push([e, 1]); pops.push([e]); squints.push([e, 0.9]); }
+    if (s === "done" && (!next || next[0] >= e + 0.45)) { hops.push([e + 0.45, 3]); glows.push([e + 0.45, 0.8]); }
+  });
+  sads.forEach(([e]) => hops.push([e, 1.5]));
+  const badge = typeof ev.badge === "number" ? [[-99, ev.badge]] : (ev.badge || [[-99, 1]]).map(e => e.slice());
+  return { clock: ev.clock || 0, x0: ev.x0 || 0, states, badge: badge.sort(by), moves: L("moves").sort(by), hops: hops.sort(by),
+           glows: glows.sort(by), pops: pops.sort(by), squints: squints.sort(by), waves: waves.sort(by), sads: sads.sort(by), chomps: chomps.sort(by) };
+}
+function clawdPose(tr, t) {
+  const tc = t + tr.clock;                                  // Clawds eigene Uhr: Blinzeln, Schritte, Winken, Punkte
+  const last = a => { let r = null; for (const e of a) { if (e[0] > t) break; r = e; } return r; };
+  const se = last(tr.states) || tr.states[0], state = se[1], stateT = t - se[0];
+  let y = 0, v = 0, tl = 0, up = false;                     // Hüpfer
+  const fly = dt => { if (y <= 0 && v <= 0) { y = 0; v = 0; return; } const ny = y + v * dt - 450 * dt * dt; if (ny <= 0) { y = 0; v = 0; } else { y = ny; v -= 900 * dt; } };
+  for (const [e, h] of tr.hops) { if (e > t) break; if (up) fly(e - tl); up = true; tl = e; v = Math.sqrt(1800 * h); }
+  if (up) fly(t - tl);
+  let x = tr.x0, vx = 0, tx = tr.x0, k = 170, c = 14, tm = null;   // Spazieren, Anlehnen: [Zeit, Ziel, Steifigkeit, Dämpfung]
+  for (const [e, ntx, nk, nc] of tr.moves) { if (e > t) break; if (tm !== null) [x, vx] = spring(x, vx, tx, k, c, e - tm); tm = e; tx = ntx; k = nk; c = nc; }
+  if (tm !== null) [x, vx] = spring(x, vx, tx, k, c, t - tm);
+  const g = last(tr.glows), p = last(tr.pops), sq = last(tr.squints), wv = last(tr.waves), sd = last(tr.sads), ch = last(tr.chomps), bd = last(tr.badge);
+  const idleSquash = state === "idle" && fmod(tc, 2.4) < 0.18 && y === 0;
+  const compact = state === "compacting" ? (Math.floor(tc * 3) % 2 === 0 ? 2 : 1) : 0;
+  return {
+    state, stateT, tc, x, vx, hop: y,
+    glow: g ? Math.max(0, g[1] - 2.2 * (t - g[0])) : 0,
+    badge: bd ? bd[1] : 1, badgePop: p ? Math.max(0, 1 - 4 * (t - p[0])) : 0,
+    squint: !!sq && t < sq[0] + sq[1],
+    waving: state === "approval" || (!!wv && t < wv[0] + wv[1]),
+    sad: sd ? Math.max(0, sd[0] + 1.6 - t) : 0,
+    chomp: !!ch && t < ch[0] + ch[1],
+    walking: state === "tool" || Math.abs(vx) > 6,
+    squash: (idleSquash ? 1 : 0) + compact, compact,
+    glassesT: state === "done" ? stateT : -1,
+  };
+}
+/* Zeichnet eine Pose. X, Y: linke obere Ecke des Rasters in Ruhe (Bild-px), U: px je Rasterpunkt (1,5 pt) */
+function clawdApp(ctx, X, Y, U, P) {
+  const pt = U / 1.5, K = "#000";
+  const ox = X + snapH(P.x) * pt, oy = Y - snapH(P.hop) * pt;
+  const px = (gx, gy, w, h, col) => {
+    const x0 = Math.round(ox + gx * U), y0 = Math.round(oy + gy * U);
+    ctx.fillStyle = col; ctx.fillRect(x0, y0, Math.round(ox + (gx + w) * U) - x0, Math.round(oy + (gy + h) * U) - y0);
+  };
+  if (P.glow > 0) rr(ctx, ox - 4 * pt, oy - 2 * pt, 44 * pt, 28 * pt, 8 * pt, `rgba(215,119,87,${0.3 * P.glow})`);
+  const by = P.squash, stepA = Math.floor(P.tc * 8) % 2 === 0, waveA = Math.floor(P.tc * 5) % 2 === 0;
+  [4, 8, 14, 18].forEach((lx, i) => {                         // Beine, beim Laufen abwechselnd gehoben
+    const lifted = P.walking && ((i % 2 === 0) === stepA), top = 12 + by + (lifted ? 1 : 0);
+    px(lx, top, 2, Math.max(1, 16 - top - (lifted ? 1 : 0)), ORANGE);
+  });
+  px(4, by, 16, 12 - P.compact, ORANGE);
+  px(0, 4 + by + (P.waving && waveA ? -2 : 0), 4, 4, ORANGE);
+  px(20, 4 + by + (P.waving && !waveA ? -2 : 0), 4, 4, ORANGE);
+  const eyeY = 2 + by;
+  if (P.sad > 0) {                                           // X-Augen bei Fehler
+    [6, 16].forEach(e => [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]].forEach(([a, b]) => px(e + a, eyeY + b, 1, 1, K)));
+  } else if (P.squint) {                                     // > <
+    px(6, eyeY - 1, 1, 1, K); px(7, eyeY, 1, 1, K); px(6, eyeY + 1, 1, 1, K);
+    px(17, eyeY - 1, 1, 1, K); px(16, eyeY, 1, 1, K); px(17, eyeY + 1, 1, 1, K);
+  } else if (P.glassesT < 0) {
+    const blink = P.state !== "approval" && fmod(P.tc, 3.7) < 0.12;
+    let dx = 0, dy = 0;
+    if (P.state === "thinking" || P.state === "compacting") { dx = Math.floor(P.stateT / 0.8) % 2 === 0 ? -1 : 1; dy = -1; }
+    if (P.state === "approval") dy = -1;
+    [6, 16].forEach(e => (blink ? px(e + dx, eyeY + 1, 2, 1, K) : px(e + dx, eyeY + dy, 2, 2, K)));
+  }
+  if (P.chomp) {                                             // Mund auf, zu, auf … (10 Hz)
+    const open = Math.floor(P.tc * 10) % 2 === 0;
+    px(10, 6 + by, 4, open ? 3 : 1, K); if (open) px(11, 7 + by, 2, 1, "#8C2E29");
+  }
+  if (P.glassesT >= 0 && P.sad <= 0) {                       // Sonnenbrille fällt in 2-Pixel-Schritten
+    const drop = Math.floor(((1 - Math.min(1, P.glassesT / 0.45)) * 10) / 2) * 2, gy = eyeY - 1 - drop;
+    px(4, gy, 16, 1, K); px(5, gy, 5, 3, K); px(14, gy, 5, 3, K);
+    [6, 8, 15, 17].forEach(wx => px(wx, gy + 1, 1, 1, "#fff"));
+  }
+  if (P.sad > 0) {                                           // Rauchwölkchen steigt mit 4 pt/s
+    const rise = snapH((1.6 - P.sad) * 4);
+    ctx.fillStyle = `rgba(140,140,140,${Math.min(1, P.sad)})`;
+    ctx.fillRect(Math.round(ox + 32 * pt), Math.round(oy - (1 + rise) * pt), Math.round(3 * pt), Math.round(3 * pt));
+    ctx.fillRect(Math.round(ox + 35 * pt), Math.round(oy - (1.5 + rise) * pt), Math.round(1.5 * pt), Math.round(1.5 * pt));
+  }
+  if (P.state === "thinking" || P.state === "compacting") {   // drei Denkpunkte rechts
+    const lit = Math.floor(P.tc * 3) % 4;
+    for (let i = 0; i < 3; i++) px(26 + i * 2, 12 + 1 / 3, 1, 1, i < lit ? "#d9d9d9" : "#4d4d4d");
+  }
+  if (P.state === "approval" && Math.floor(P.tc * 4) % 2 === 0) { px(26, 3, 2, 7, "#FFCC33"); px(26, 12, 2, 2, "#FFCC33"); }
+  if (P.badge > 1) {                                         // Zahl der Sessions, poppt bei neuer Session (12 -> 17 pt)
+    const fs = 12 + 5 * P.badgePop;
+    ctx.save(); ctx.fillStyle = "#fff"; ctx.font = `700 ${fs * pt}px ${SANS}`; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+    ctx.fillText(String(P.badge), ox + 36 * pt, oy + (0.759 * fs - 4) * pt); ctx.restore();
+  }
+}
+
+/* ---------- Touch-Bar-Attrappe ---------- */
+function bar(ctx, x, y, w, h, line = "#2b2b2f") { rr(ctx, x, y, w, h, h * 0.22, "#000", line, 3); }
+function key(ctx, x, y, w, h, label, a = 1, fg = "#f2ede6") {
+  ctx.save(); ctx.globalAlpha = a;
+  rr(ctx, x, y, w, h, h * 0.22, "#3a3a3e");
+  T(ctx, label, x + w / 2, y + h / 2, h * 0.42, fg, { mono: true, w: 600 });
+  ctx.restore();
+}
+
+/* ---------- gemeinsame Endkarte ---------- */
+function endcard(ctx, t, t0, th, ys = 0, co = {}) {
+  const a = E.outCubic(prog(t, t0, 0.35));
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = th.bg; ctx.fillRect(0, 0, W, H); ctx.restore();
+  const k = E.outBack(prog(t, t0 + 0.1, 0.5), 2);
+  ctx.save(); ctx.globalAlpha = a;
+  const cx = 540, cy = 520 + ys;
+  ctx.translate(cx, cy); ctx.scale(k, k); ctx.translate(-cx, -cy);
+  clawd(ctx, 540 - 120, 440 + ys, 10, "done", t, t0 + 0.3, co);
+  ctx.restore();
+  const line = (s, y, size, col, o, d) => T(ctx, s, 540, y + (1 - E.outCubic(prog(t, t0 + d, 0.4))) * 20, size, col, { ...o, a: E.outCubic(prog(t, t0 + d, 0.4)) });
+  line("ClaudeTouch", 780 + ys, 132, th.fg, { maxW: 900 }, 0.3);
+  line("von Maximilian Degen (MJY)", 900 + ys, 52, th.fg, { w: 500, maxW: 900 }, 0.45);
+  line("github.com/MJY0002/ClaudeTouch", 990 + ys, 42, th.accent, { mono: true, w: 600, maxW: 940 }, 0.6);
+  line("Kostenlos · Quellcode öffentlich", 1090 + ys, 42, th.fg, { w: 500, maxW: 900 }, 0.75);
+  line("Unabhängig, nicht von Anthropic.", 1190 + ys, 38, th.dim, { w: 400, maxW: 900 }, 0.9);
+  line("Für MacBook Pro mit Touch Bar.", 1245 + ys, 38, th.dim, { w: 400, maxW: 900 }, 0.95);
+}
+
+/* ================= Clip 1: Freigabe verpasst (19 s) ================= */
+const BAR = { x: 40, y: 1100, w: 1000, h: 170 };
+const CL = { u: 6, x: 832, y: 1137 };   // Clawd rechts in der Leiste, Mitte (904, 1185)
+function stateAt1(t) {
+  if (t < 4) return ["approval", 1.6];
+  const i = clamp(Math.floor((t - 4) / 1.5), 0, 4);
+  return [ORDER[i], 4 + i * 1.5];
+}
+function clip1(ctx, t) {
+  ctx.fillStyle = "#1A1512"; ctx.fillRect(0, 0, W, H);
+  // Terminal
+  rr(ctx, 60, 170, 960, 560, 28, "#231D19", "#33291f", 2);
+  [0, 1, 2].forEach(i => { ctx.fillStyle = ["#5a4a3f", "#5a4a3f", "#5a4a3f"][i]; ctx.beginPath(); ctx.arc(110 + i * 38, 218, 11, 0, 7); ctx.fill(); });
+  T(ctx, "claude", 130, 330, 44, "#8f857b", { align: "left", mono: true, w: 500 });
+  const [st, s0] = stateAt1(t);
+  const prompt = "Erlaubnis nötig? [j/n]";
+  const n = Math.floor(clamp((t - 0.1) * 30, 0, prompt.length));
+  const hot = st === "approval";
+  T(ctx, prompt.slice(0, n), 130, 430, 50, hot ? ORANGE : "#f2ede6", { align: "left", mono: true, w: 600 });
+  if (Math.floor(t * 2) % 2 === 0) { ctx.fillStyle = "#f2ede6"; ctx.fillRect(130 + n * 30.2, 400, 26, 56); }
+
+  caption(ctx, "Claude wartet.\nDu schaust woanders.", t, 0.2, 1.6, 900, 84, "#f2ede6", { maxW: 900 });
+  caption(ctx, "Jetzt sieht man es.", t, 1.6, 4.0, 900, 84, "#f2ede6", { maxW: 900 });
+  caption(ctx, "Freigeben,\nohne die Tastatur.", t, 11.5, 14.5, 900, 84, "#f2ede6", { maxW: 900 });
+  caption(ctx, "Kostenlos.\nQuellcode öffentlich.", t, 14.5, 16.5, 900, 84, "#f2ede6", { maxW: 900 });
+
+  bar(ctx, BAR.x, BAR.y, BAR.w, BAR.h);
+  T(ctx, "TOUCH BAR", 540, BAR.y + BAR.h + 40, 30, "#6e645a", { mono: true, w: 500 });
+  // Clawd erscheint
+  const k = t < 1.6 ? 0 : E.outBack(prog(t, 1.6, 0.4), 2);
+  if (k > 0) {
+    const cx = CL.x + 72, cy = CL.y + 48;
+    ctx.save(); ctx.translate(cx, cy); ctx.scale(k, k); ctx.translate(-cx, -cy);
+    clawd(ctx, CL.x, CL.y, CL.u, st, t, s0);
+    ctx.restore();
+  }
+  // Zustandsname
+  if (t >= 1.6 && t < 11.5) {
+    const sinceS = t - s0;
+    const a = E.outExpo(prog(sinceS, 0, 0.35));
+    T(ctx, STATE_LABEL[st], 540, 1400 + (1 - a) * 18, 64, st === "approval" ? ORANGE : "#f2ede6", { a, maxW: 900 });
+  }
+  // Tasten
+  if (t >= 11.5) {
+    ["/clear", "/compact"].forEach((l, i) => {
+      const a = E.outBack(prog(t, 11.5 + i * 0.15, 0.45), 1.6);
+      key(ctx, BAR.x + 40 + i * 270, BAR.y + 37 + (1 - a) * 40, 250, 96, l, clamp(a));
+    });
+  }
+  endcard(ctx, t, 16.5, { bg: "#1A1512", fg: "#f2ede6", dim: "#8f857b", accent: ORANGE });
+}
+
+/* ================= Clip 2: Clawd, fünf Haltungen (18 s) ================= */
+const GRID = (() => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"); g.fillStyle = "#0F1216"; g.fillRect(0, 0, W, H); g.fillStyle = "#1B2028"; for (let x = 0; x <= W; x += 60) g.fillRect(x, 0, 2, H); for (let y = 0; y <= H; y += 60) g.fillRect(0, y, W, 2); return c; })();
+function clip2(ctx, t) {
+  ctx.drawImage(GRID, 0, 0);
+  const idx = clamp(Math.floor((t - 1.5) / 2.2), 0, 4);
+  const s0 = t < 1.5 ? 0 : 1.5 + idx * 2.2;
+  const st = t < 1.5 ? "idle" : (t >= 12.5 ? "done" : ORDER[idx]);
+  const sDone = t >= 12.5 ? 1.5 + 4 * 2.2 : s0;
+  const zk = E.inOutQuart(prog(t, 12.5, 2.5));
+  const S = t < 1.5 ? lerp(9.3, 5.4, E.outCubic(prog(t, 0, 1.5))) : lerp(5.4, 1, zk);
+  const tx = lerp(480, 904, zk), ty = lerp(880, 1185, zk);
+  ctx.save();
+  ctx.translate(tx, ty); ctx.scale(S, S); ctx.translate(-904, -1185);
+  bar(ctx, BAR.x, BAR.y, BAR.w, BAR.h, "#2b2b2f");
+  ["/clear", "/compact"].forEach((l, i) => key(ctx, BAR.x + 40 + i * 270, BAR.y + 37, 250, 96, l));
+  clawd(ctx, CL.x, CL.y, CL.u, st, t, sDone);
+  ctx.restore();
+
+  // Flash bei hartem Schnitt
+  if (t >= 1.5 && t < 12.5) {
+    const f = Math.max(0, 1 - (t - s0) / 0.12);
+    ctx.fillStyle = `rgba(215,119,87,${0.35 * f})`; ctx.fillRect(0, 0, W, H);
+  }
+  caption(ctx, "Das ist Clawd.", t, 0.1, 1.6, 230, 110, "#E8EAED", { maxW: 900 });
+  if (t >= 1.5 && t < 12.5) {
+    T(ctx, STATE_LABEL[st].toUpperCase(), 540, 230, 110, "#E8EAED", { mono: true, w: 800, maxW: 960 });
+    T(ctx, `0${idx + 1} / 05`, 540, 330, 40, ORANGE, { mono: true, w: 600 });
+  }
+  caption(ctx, "Alles auf einer Leiste.", t, 13.4, 15, 320, 86, "#E8EAED", { maxW: 900 });
+  endcard(ctx, t, 15, { bg: "#0F1216", fg: "#E8EAED", dim: "#7c838d", accent: ORANGE });
+}
+
+/* ================= Clip 3: Haltung statt Icon (17 s) ================= */
+const DOTS = (() => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"); g.fillStyle = "#F1EBDD"; g.fillRect(0, 0, W, H); g.fillStyle = "#E6DEC9"; for (let y = 20; y < H; y += 40) for (let x = 20 + ((y / 40) % 2) * 20; x < W; x += 40) { g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); } return c; })();
+const INK = "#1D1A17";
+const POSTER = { idle: ["IDLE"], thinking: ["DENKT"], tool: ["TOOL", "LÄUFT"], approval: ["FREIGABE", "NÖTIG"], done: ["FERTIG"] };
+function riso(ctx, lines, x, y, size, t, t0, o = {}) {
+  const off = (1 - E.outCubic(prog(t, t0, 0.2))) * 0 + 10 * E.outCubic(prog(t, t0, 0.2));
+  T(ctx, lines, x + off, y + off, size, SHADE, o);
+  T(ctx, lines, x, y, size, INK, o);
+}
+function clip3(ctx, t) {
+  ctx.drawImage(DOTS, 0, 0);
+  const stripY = 1280;
+  const drawStrip = () => { ctx.fillStyle = INK; ctx.fillRect(0, stripY, W, 150); T(ctx, "TOUCH BAR", 540, stripY + 75, 38, "#F1EBDD", { mono: true, w: 700 }); };
+  if (t < 1.5) {
+    riso(ctx, "HALTUNG\nSTATT ICON.", 540, 330, 190, t, 0.05, { maxW: 940, w: 900 });
+    drawStrip();
+    clawd(ctx, 160, 800, 30, "idle", t, 0);
+  } else if (t < 6.5) {
+    const i = Math.floor((t - 1.5) / 1), st = ORDER[i], s0 = 1.5 + i;
+    ctx.fillStyle = st === "approval" ? "rgba(215,119,87,0.22)" : "rgba(0,0,0,0)"; ctx.fillRect(0, 0, W, H);
+    riso(ctx, POSTER[st].join("\n"), 540, 330, 230, t, s0, { maxW: 940, w: 900 });
+    drawStrip();
+    clawd(ctx, 160, 800, 30, st, t, s0);
+    T(ctx, `0${i + 1}/05`, 960, 120, 36, INK, { mono: true, w: 700, align: "right" });
+  } else if (t < 10) {
+    const a = E.outCubic(prog(t, 6.5, 0.3));
+    riso(ctx, "Clawd lebt\nauf der\nTouch Bar.", 540, 420, 150, t, 6.5, { maxW: 940, w: 900, a });
+    const by = 900 + (1 - a) * 60;
+    ctx.save(); ctx.globalAlpha = a;
+    bar(ctx, BAR.x, by, BAR.w, BAR.h, "#000");
+    ["/clear", "/compact"].forEach((l, i) => key(ctx, BAR.x + 40 + i * 270, by + 37, 250, 96, l));
+    clawd(ctx, CL.x, by + 37, CL.u, "approval", t, 6.6);
+    ctx.restore();
+  } else if (t < 13) {
+    riso(ctx, "Kostenlos.\nQuellcode\nöffentlich.", 540, 520, 190, t, 10, { maxW: 940, w: 900 });
+    ctx.fillStyle = ORANGE; ctx.fillRect(100, 1000, 880 * E.outExpo(prog(t, 10.2, 0.6)), 14);
+  }
+  endcard(ctx, t, 13, { bg: "#F1EBDD", fg: INK, dim: "#6f665a", accent: SHADE });
+}
+
+
+/* ================= Clip 0: Launchvideo (31 s) ================= */
+/* Szenenplan in Sekunden
+    0,0  Hook wie bisher: leere Leiste, Lichtstreifen, „Deine Touch Bar.“, Clawd setzt sich zusammen, „Triff Clawd.“
+    5,2  „Sieh, was Claude Code tut.“: harte Schnitte, ein Zustand je Schnitt, Totale und Nah im Wechsel:
+         Idle 5,2 · Denkt 6,7 · Tool läuft 8,0 · Freigabe nötig 9,3 · Fertig 10,7 (Brille sitzt bei 11,15, Halt bis 12,6)
+   12,6  „Nie wieder eine Freigabe verpassen.“: Anfrage auf der Leiste, Ringe
+   15,8  Feature-Schnitte: Fehler 15,8 · mehrere Sessions 17,1 · Mini-Strip mit Regler 18,4 · Tagesgruß 20,1
+   21,7  „Dein Befehl. Eine Berührung.“: Clawd frisst die Taste /clear
+   25,2  „Kostenlos. Quellcode öffentlich.“ · ab 26,8 Endkarte bis 31,0 */
+const LT = { cuts: 5.2, ask: 12.6, feat: 15.8, keys: 21.7, free: 25.2, end: 26.8, dur: 31 };
+const COL = "#F5F2EC";
+const HY = 285;                                           // Mitte der Überschriften: zweizeilig bei 112 px bleibt die Oberkante über y 150
+const HY3 = 340;                                          // dreizeilige Überschriften: so bleibt jede Zeile bei 112 px (statt durch maxW zu schrumpfen)
+const HEAD = (ctx, s, t, t0, t1, y = HY) => caption(ctx, s, t, t0, t1, y, 112, COL, { maxW: 940, w: 800 });
+
+/* ---------- Gehäuse von oben (Hook, Freigabe, Schluss) ---------- */
+const LC = { sx: 60, sy: 790, sw: 960, sh: 140, u: 5, cx: 840, cy: 820 };   // Streifen und Clawd in Weltkoordinaten (1 pt = 10/3 px)
+const KF = [[0, .98, 540, 1100, 540, 1000], [2.5, 1.04, 540, 1100, 540, 1000], [4.2, 1.1, 540, 860, 540, 900], [5.2, 1.5, 900, 860, 540, 900]];
+function camAt(t) {
+  for (let i = 0; i < KF.length - 1; i++) {
+    const a = KF[i], b = KF[i + 1];
+    if (t <= b[0] || i === KF.length - 2) { const k = E.inOutQuart(clamp((t - a[0]) / (b[0] - a[0]))); return a.map((v, j) => (j ? lerp(v, b[j], k) : v)); }
+  }
+}
+const SPR = (() => { const c = document.createElement("canvas"); c.width = 24 * 5; c.height = 16 * 5; clawd(c.getContext("2d"), 0, 0, 5, "idle", 0.5, 0); return c; })();
+function assemble(ctx, x, y, p) {
+  for (let gy = 0; gy < 16; gy++) for (let gx = 0; gx < 24; gx++) {
+    const h = ((((gx * 73856093) ^ (gy * 19349663)) >>> 0) % 1000) / 1000;
+    if (h < p) ctx.drawImage(SPR, gx * 5, gy * 5, 5, 5, x + gx * 5, y + gy * 5, 5, 5);
+  }
+}
+function fitText(ctx, s, maxW) {                       // kürzen mit „…“ wie truncatesLastVisibleLine
+  if (ctx.measureText(s).width <= maxW) return s;
+  let n = s.length; while (n > 1 && ctx.measureText(s.slice(0, n) + "…").width > maxW) n--;
+  return s.slice(0, n) + "…";
+}
+function drawMac(ctx, cam, o = {}) {
+  const [S, fx, fy, sx, sy] = cam;
+  ctx.fillStyle = "#0A0A0B"; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.translate(sx, sy); ctx.scale(S, S); ctx.translate(-fx, -fy);
+  rr(ctx, 40, 700, 1000, 800, 36, "#141418", "#2a2a30", 3);
+  rr(ctx, 40, 640, 1000, 90, 30, "#1c1c21", "#2a2a30", 3);
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 13; c++) rr(ctx, 63 + c * 74, 960 + r * 95, 66, 80, 10, "#1b1b1f");
+  rr(ctx, 300, 1360, 480, 110, 16, "#101013", "#222228", 2);
+  if (o.glow) {                                          // Leuchten hinter dem Streifen
+    const gr = ctx.createRadialGradient(LC.cx + 40, 860, 10, LC.cx + 40, 860, 620);
+    gr.addColorStop(0, `rgba(${o.glow[0]},${o.glow[1]})`); gr.addColorStop(1, `rgba(${o.glow[0]},0)`);
+    ctx.fillStyle = gr; ctx.fillRect(-3000, -3000, 8000, 8000);
+  }
+  bar(ctx, LC.sx, LC.sy, LC.sw, LC.sh, "#33333a");
+  if (o.sweep != null) {                                 // Lichtstreifen über der leeren Leiste
+    const p = prog(o.sweep, 0.6, 1.8), x = lerp(LC.sx - 240, LC.sx + LC.sw, E.inOutQuart(p));
+    ctx.save(); ctx.beginPath(); ctx.roundRect(LC.sx, LC.sy, LC.sw, LC.sh, LC.sh * 0.22); ctx.clip();
+    const lg = ctx.createLinearGradient(x, 0, x + 240, 0); lg.addColorStop(0, "rgba(255,255,255,0)"); lg.addColorStop(.5, "rgba(255,255,255,0.35)"); lg.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = lg; ctx.fillRect(LC.sx, LC.sy, LC.sw, LC.sh); ctx.restore();
+  }
+  if (o.request) {                                       // Anfrage in der Mitte wie Playfield im Modus .request (Maße in pt · 10/3)
+    const k = 10 / 3, bx = 290, bw = 520, by = LC.sy + LC.sh / 2 - 14 * k;
+    rr(ctx, bx, by, bw, 28 * k, 6 * k, "#594514");
+    ctx.save(); ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#fff"; ctx.font = `600 ${11 * k}px ${SANS}`;
+    ctx.fillText(fitText(ctx, "⚠︎ Freigabe: Bash · app", bw - 16 * k), bx + 9 * k, by + 11.35 * k);
+    ctx.fillStyle = "#e6e6e6"; ctx.font = `400 ${9.5 * k}px ${MONO}`;
+    ctx.fillText(fitText(ctx, "npm run deploy", bw - 16 * k), bx + 9 * k, by + 23.7 * k);
+    ctx.restore();
+  }
+  if (o.assemble != null) assemble(ctx, LC.cx, LC.cy, o.assemble);
+  ctx.restore();
+  if (o.pose) clawdApp(ctx, sx + (LC.cx - fx) * S, sy + (LC.cy - fy) * S, LC.u * S, o.pose);
+  if (o.rings != null) {                                 // Ringe bei Freigabe, nacheinander ab Szenenbeginn
+    ctx.save(); ctx.translate(sx, sy); ctx.scale(S, S); ctx.translate(-fx, -fy); ctx.lineWidth = 5;
+    for (let k = 0; k < 3; k++) {
+      const u = o.rings - k * 0.5; if (u < 0) continue;
+      const ph = fmod(u, 1.5) / 1.5;
+      ctx.strokeStyle = `rgba(255,190,60,${(1 - ph) * 0.55})`;
+      ctx.beginPath(); ctx.arc(LC.cx + 60, 860, 70 + ph * 330, 0, 7); ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+/* ---------- Touch Bar wie Playfield.swift: Weltmaß pt, y nach unten, Leiste 0 bis 30 hoch ----------
+   Clawd rechts (Schnellschalter „Clawd rechts“), ganze Breite mit eigenem Mini-Strip: Siri, Helligkeit, Lautstärke, Stumm. */
+const TBW = 1085, ITEM = 64, STRIP = ["siri", "brightness", "volume", "mute"];
+const MEASURE = (() => { let g = null; const m = {}; return (s, font) => { const key = font + "|" + s; if (!(key in m)) { g = g || document.createElement("canvas").getContext("2d"); g.font = font; m[key] = g.measureText(s).width; } return m[key]; }; })();
+const kbW = s => Math.max(56, MEASURE(s, `400 14px ${SANS}`) + 28);                 // Breite einer Shortcut-Taste
+function stripGeo(exp) {                                                                // klappt zum Regler auf (smoothstep)
+  const e = exp * exp * (3 - 2 * exp), sw = STRIP.length * ITEM, pw = sw + (Math.min(520, TBW * 0.52) - sw) * e;
+  return { x: TBW - pw, w: pw, e, right: TBW - pw - 10 };
+}
+const homeOf = right => right - 6 - 36 - 12;                                             // Clawd rechts vor dem Strip
+const regionOf = home => home - 8 - 26;                                                  // Text und Tasten links davon
+const expandAt = s => { if (s <= 0) return 0; const r = Math.pow(23 / 30, s * 60); return r < 0.002 ? 1 : 1 - r; };   // je Takt (1 − p) · 14/60
+const camApply = (ctx, c) => { ctx.translate(c.ax, c.ay); ctx.scale(c.z, c.z); ctx.translate(-c.fx, -c.fy); };
+const camX = (c, p) => c.ax + (p - c.fx) * c.z, camY = (c, p) => c.ay + (p - c.fy) * c.z;
+
+/* Nachbildung der SF Symbols aus Playfield (sun.max.fill, speaker.wave.2.fill, speaker.slash, xmark.circle.fill) */
+function sym(ctx, name, cx, cy, s) {
+  ctx.save(); ctx.translate(cx, cy); ctx.fillStyle = ctx.strokeStyle = "#fff"; ctx.lineCap = ctx.lineJoin = "round";
+  const disc = r => { ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.fill(); };
+  if (name.startsWith("sun")) {
+    const big = name === "sun.max.fill";
+    disc(s * (big ? 0.23 : 0.2));
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4, c = Math.cos(a), d = Math.sin(a);
+      if (big) { ctx.lineWidth = s * 0.085; ctx.beginPath(); ctx.moveTo(c * s * 0.36, d * s * 0.36); ctx.lineTo(c * s * 0.5, d * s * 0.5); ctx.stroke(); }
+      else { ctx.beginPath(); ctx.arc(c * s * 0.37, d * s * 0.37, s * 0.06, 0, 7); ctx.fill(); }
+    }
+  } else if (name.startsWith("speaker")) {
+    ctx.beginPath(); ctx.moveTo(-s * 0.46, -s * 0.13); ctx.lineTo(-s * 0.3, -s * 0.13); ctx.lineTo(-s * 0.08, -s * 0.34);
+    ctx.lineTo(-s * 0.08, s * 0.34); ctx.lineTo(-s * 0.3, s * 0.13); ctx.lineTo(-s * 0.46, s * 0.13); ctx.closePath();
+    if (name === "speaker.slash") {
+      ctx.lineWidth = s * 0.07; ctx.stroke();
+      ctx.lineWidth = s * 0.08; ctx.beginPath(); ctx.moveTo(-s * 0.48, -s * 0.4); ctx.lineTo(s * 0.4, s * 0.44); ctx.stroke();
+    } else {
+      ctx.fill(); ctx.lineWidth = s * 0.075;
+      const n = +(name.match(/wave\.(\d)/) || [0, 0])[1];
+      for (let i = 0; i < n; i++) { ctx.beginPath(); ctx.arc(-s * 0.04, 0, s * (0.17 + i * 0.14), -0.8, 0.8); ctx.stroke(); }
+    }
+  } else if (name === "xmark.circle.fill") {
+    ctx.fillStyle = "#b8b8b8"; disc(s * 0.5);
+    ctx.strokeStyle = "#1f1f1f"; ctx.lineWidth = s * 0.1; ctx.beginPath();
+    ctx.moveTo(-s * 0.17, -s * 0.17); ctx.lineTo(s * 0.17, s * 0.17); ctx.moveTo(s * 0.17, -s * 0.17); ctx.lineTo(-s * 0.17, s * 0.17); ctx.stroke();
+  }
+  ctx.restore();
+}
+function siriOrb(ctx, cx, cy, r) {                       // Kugel im Stil des Siri-Symbols (die App zeigt das Bild aus Siri.app)
+  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.clip();
+  const cg = ctx.createConicGradient(0.6, cx, cy);
+  [["#ff5ca8", 0], ["#ff9f4a", 0.2], ["#b45cff", 0.45], ["#3f7bff", 0.65], ["#44d4ff", 0.82], ["#ff5ca8", 1]].forEach(([c, s]) => cg.addColorStop(s, c));
+  ctx.fillStyle = cg; ctx.fillRect(cx - r, cy - r, 2 * r, 2 * r);
+  const rg = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+  rg.addColorStop(0, "rgba(255,255,255,0.85)"); rg.addColorStop(0.35, "rgba(255,255,255,0.2)"); rg.addColorStop(0.75, "rgba(20,10,40,0)"); rg.addColorStop(1, "rgba(10,5,25,0.5)");
+  ctx.fillStyle = rg; ctx.fillRect(cx - r, cy - r, 2 * r, 2 * r);
+  ctx.restore();
+}
+function drawSlider(ctx, g, v) {                         // [⊗] [☼] [━━━━●───] [☀] wie drawExpandedSlider
+  sym(ctx, "xmark.circle.fill", g.x + 22, 15, 20);
+  sym(ctx, "sun.min.fill", g.x + 59, 15, 16);
+  sym(ctx, "sun.max.fill", g.x + g.w - 22, 15, 18);
+  const tx = g.x + 80, tw = Math.max(40, g.x + g.w - 46 - tx);
+  rr(ctx, tx, 13, tw, 4, 2, "#616161");
+  if (v > 0) rr(ctx, tx, 13, tw * v, 4, 2, "#ffffff");
+  ctx.fillStyle = "#f2f2f2"; ctx.beginPath(); ctx.arc(tx + tw * v, 15, 11, 0, 7); ctx.fill();
+}
+function drawStrip(ctx, S) {                             // Mini-Strip rechts; gibt die rechte Grenze für Clawd zurück
+  const g = stripGeo(S.exp), x0 = TBW - STRIP.length * ITEM;
+  rr(ctx, g.x, 0, g.w, 30, 6, "#333333");
+  if (g.e < 0.5) {
+    ctx.save(); ctx.globalAlpha *= 1 - g.e * 2;
+    STRIP.forEach((it, i) => {
+      const x = x0 + i * ITEM;
+      if (S.pressed === it) rr(ctx, x + 1, 0, ITEM - 2, 30, 6, "#6b6b6b");
+      if (i > 0) { ctx.fillStyle = "#1f1f1f"; ctx.fillRect(x, 6, 1, 18); }
+      if (it === "siri") siriOrb(ctx, x + 32, 15, 13);
+      else sym(ctx, it === "brightness" ? "sun.max.fill" : it === "volume" ? "speaker.wave.2.fill" : "speaker.slash", x + 32, 15, 20);
+    });
+    ctx.restore();
+  }
+  if (g.e > 0.5) { ctx.save(); ctx.globalAlpha *= (g.e - 0.5) * 2; drawSlider(ctx, g, S.value ?? 0.5); ctx.restore(); }
+  return g.right;
+}
+function keySlots(titles, region) { let x = region; return titles.map(s => { const bw = kbW(s), slot = x - bw; x = slot - 8; return { s, bw, slot }; }); }
+function drawKey(ctx, k, p, fromX, pressed) {            // drawShortcuts: Flug aus Clawd heraus, 0,35 s, easeOutBack(1,4)
+  if (p <= 0) return;
+  const e = 1 + 2.4 * Math.pow(p - 1, 3) + 1.4 * Math.pow(p - 1, 2), sc = 0.4 + 0.6 * clamp(e), x = fromX + (k.slot - fromX) * e;
+  const r = { x: x + k.bw * (1 - sc) / 2, y: 15 - 15 * sc, w: k.bw * sc, h: 30 * sc };
+  ctx.save(); ctx.globalAlpha *= clamp(p * 1.4);
+  rr(ctx, r.x, r.y, r.w, r.h, 6 * sc, pressed ? "#737373" : "#3b3b3b");
+  if (sc > 0.75) { ctx.fillStyle = "#fff"; ctx.font = `400 14px ${SANS}`; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.fillText(k.s, r.x + r.w / 2, 15 + 0.3525 * 14); }
+  ctx.restore();
+}
+let EAT = null;
+function eatKit() {                                      // „/clear“ als Bild, Mosaik 1,5 · 2 · 3 pt, Pixel zum Fliegen (einmal berechnet)
+  if (EAT) return EAT;
+  const title = "/clear", bw = kbW(title), R = 8;
+  const big = document.createElement("canvas"); big.width = Math.round(bw * R); big.height = 30 * R;
+  const g = big.getContext("2d"); g.scale(R, R); rr(g, 0, 0, bw, 30, 6, "#737373");
+  g.fillStyle = "#fff"; g.font = `400 14px ${SANS}`; g.textAlign = "center"; g.textBaseline = "alphabetic"; g.fillText(title, bw / 2, 15 + 0.3525 * 14);
+  const mos = [1.5, 2, 3].map(b => {
+    const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(bw / b)); c.height = Math.max(1, Math.round(30 / b));
+    const m = c.getContext("2d"); m.imageSmoothingEnabled = true; m.imageSmoothingQuality = "high"; m.drawImage(big, 0, 0, c.width, c.height); return c;
+  });
+  const last = mos[2], d = last.getContext("2d").getImageData(0, 0, last.width, last.height).data, bits = [];
+  for (let py = 0; py < last.height; py++) for (let px = 0; px < last.width; px++) {
+    const i = (py * last.width + px) * 4; if (d[i + 3] < 77) continue;              // Alpha > 0,3
+    bits.push({ px, py, c: [d[i], d[i + 1], d[i + 2]], h1: hash01(px, py, 1), h2: hash01(px, py, 2) });
+  }
+  return (EAT = { title, bw, big, mos, bits, rows: last.height });
+}
+function drawEat(ctx, K, kx, dt, mouth, mouthX0) {       // Playfield.drawEat; kx: linke Kante der Taste, mouth: [x, y nach oben]
+  if (dt < 0) return;
+  if (dt < 0.2) {                                        // 1) verpixeln, Taste wird kurz breiter
+    const stage = Math.floor(dt / 0.2 * 4), img = stage === 0 ? K.big : K.mos[Math.min(stage - 1, 2)];
+    const w = K.bw * (1 + 0.06 * Math.sin(dt / 0.2 * Math.PI));
+    ctx.save(); ctx.imageSmoothingEnabled = stage === 0; ctx.drawImage(img, kx - (w - K.bw) / 2, 0, w, 30); ctx.restore();
+    return;
+  }
+  const ft = dt - 0.2, [tx, ty] = mouth, maxD = Math.max(1, Math.abs(kx + K.bw / 2 - mouthX0) + K.bw / 2);
+  for (const b of K.bits) {                              // 2) Pixel fliegen im Bogen in den Mund und werden orange
+    const x0 = kx + b.px * 3, y0 = (K.rows - 1 - b.py) * 3;
+    const p = clamp((ft - (Math.abs(x0 - mouthX0) / maxD * 0.16 + b.h1 * 0.07)) / 0.3); if (p >= 1) continue;
+    const q = p * p * (3 - 2 * p) * 0.35 + p * p * 0.65, cx = (x0 + tx) / 2, cy = Math.min(28, Math.max(y0, ty) + 4 + b.h2 * 8);
+    const x = (1 - q) * (1 - q) * x0 + 2 * (1 - q) * q * cx + q * q * tx, y = (1 - q) * (1 - q) * y0 + 2 * (1 - q) * q * cy + q * q * ty;
+    const s = 3 * (1 - 0.55 * q), f = Math.min(1, q * 1.3), col = b.c.map((v, j) => Math.round(v * (1 - f) + [215, 119, 87][j] * f));
+    ctx.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${p > 0.85 ? (1 - p) / 0.15 : 1})`;
+    ctx.fillRect(snapH(x), 30 - snapH(y) - s, s, s);
+  }
+  if (ft < 0.52) { ctx.fillStyle = "rgba(215,119,87,0.25)"; ctx.beginPath(); ctx.ellipse(tx, 30 - ty, 6, 5, 0, 0, 7); ctx.fill(); }
+}
+function barText(ctx, s, xRight, size, weight, col) {    // drawText rechtsbündig, senkrecht mittig in der Leiste
+  ctx.save(); ctx.fillStyle = col; ctx.font = `${weight} ${size}px ${SANS}`; ctx.textAlign = "right"; ctx.textBaseline = "alphabetic";
+  ctx.fillText(s, xRight, 15 + 0.3525 * size); ctx.restore();
+}
+function touchDot(ctx, x, y, a) {                        // Fingerkuppe (Weltmaß pt)
+  if (a <= 0) return;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, 13);
+  g.addColorStop(0, `rgba(255,255,255,${0.55 * a})`); g.addColorStop(0.6, `rgba(255,255,255,${0.2 * a})`); g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 13, 0, 7); ctx.fill();
+}
+function glowAt(ctx, x, y, r, rgb, a) {                  // Zustandsfarbe als Licht (Bild-px)
+  if (a <= 0) return;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r), k = Math.min(1, a);
+  g.addColorStop(0, `rgba(${rgb},${k})`); g.addColorStop(0.4, `rgba(${rgb},${k * 0.4})`); g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.save(); ctx.globalCompositeOperation = "screen"; ctx.fillStyle = g; ctx.fillRect(x - r, y - r, 2 * r, 2 * r); ctx.restore();
+}
+function flashAt(ctx, s, rgb, a0, d = 0.14) {            // Blitz auf dem Schnitt
+  if (s < 0 || s >= d) return;
+  ctx.save(); ctx.globalCompositeOperation = "screen"; ctx.fillStyle = `rgba(${rgb},${a0 * (1 - s / d)})`; ctx.fillRect(0, 0, W, H); ctx.restore();
+}
+function kick(s, amp, seed = 0) {                        // Kamerastoß: gedämpfte Schwingung, erster Ausschlag nach unten
+  if (s < 0 || s > 0.45) return [0, 0];
+  const d = amp * Math.exp(-s / 0.07);
+  return [d * 0.4 * Math.sin(s * 90 + seed), d * Math.cos(s * 72)];
+}
+function popText(ctx, s, y, size, col, t, t0, o = {}) {  // harter Einsatz mit kurzem Setzen (0,18 s)
+  if (t < t0) return;
+  const k = 1 + 0.08 * (1 - E.outCubic(prog(t, t0, 0.18)));
+  ctx.save(); ctx.translate(540, y); ctx.scale(k, k); ctx.translate(-540, -y);
+  T(ctx, s, 540, y, size, col, { maxW: 940, w: 800, ...o });
+  ctx.restore();
+}
+function tbScene(ctx, cam, o) {                          // eine Einstellung auf der Leiste
+  ctx.fillStyle = "#141418"; ctx.fillRect(0, 0, W, H);   // Gehäuse
+  ctx.save(); camApply(ctx, cam);
+  for (let r = 0; r < 2; r++) for (let k = 0; k < 21; k++) rr(ctx, 14 + k * 54, 43 + r * 54, 46, 46, 5, r ? "#17171b" : "#1a1a1e");   // Zahlenreihe
+  rr(ctx, 0, 0, TBW, 30, 6.6, "#000", "#2b2b2f", 1.5 / cam.z);
+  const right = o.strip ? drawStrip(ctx, o.strip) : TBW;
+  ctx.restore();
+  if (o.glow) glowAt(ctx, o.glow[2], o.glow[3], o.glow[4], o.glow[0], o.glow[1]);
+  const home = homeOf(right), region = regionOf(home);
+  if (o.pose) clawdApp(ctx, camX(cam, home), camY(cam, 3), 1.5 * cam.z, o.pose);
+  ctx.save(); camApply(ctx, cam);
+  if (o.info) barText(ctx, o.info, region - 2, 12, 500, "#cccccc");
+  if (o.hello) barText(ctx, o.hello, region - 2, 17, 600, "#ffffff");
+  if (o.keys) o.keys(ctx, home, region);
+  if (o.touch) touchDot(ctx, o.touch[0], o.touch[1], o.touch[2]);
+  ctx.restore();
+}
+
+/* ---------- 0,0 bis 5,2: Hook wie bisher ---------- */
+const HOOK_TR = clawdTrack({ states: [[-9, "idle"]] });
+function sceneHook(ctx, t) {
+  const [, S, fx, fy, sx, sy] = camAt(t);
+  drawMac(ctx, [S, fx, fy, sx, sy], { sweep: t < 2.6 ? t : null, assemble: t >= 2.9 && t < 4.4 ? prog(t, 2.9, 1.5) : null, pose: t >= 4.4 ? clawdPose(HOOK_TR, t) : null });
+  HEAD(ctx, "Deine\nTouch Bar.", t, 0.5, 2.5);
+  HEAD(ctx, "Triff Clawd.", t, 3.2, LT.cuts);
+}
+
+/* ---------- 5,2 bis 12,6: Zustands-Schnitte ----------
+   us: Rasterpunkt in Bild-px, (cx, cy): Mitte von Clawd im Bild, tr: Clawd-Ereignisse in Sekunden ab Schnitt.
+   Der Hook endet mit Clawd bei (540, 900) und 7,5 px je Rasterpunkt, der erste Schnitt beginnt genau so (Match-Cut). */
+const SC = [
+  { st: "idle",     t0: 5.2,  us: 7.5,  cx: 540, cy: 900, info: "app", tr: clawdTrack({ clock: 3.4, states: [[-9, "idle"]], moves: [[0.55, -20, 14, 7.5]] }) },
+  { st: "thinking", t0: 6.7,  us: 26,   cx: 466, cy: 900, tr: clawdTrack({ clock: 4, states: [[0, "thinking"]] }) },
+  { st: "tool",     t0: 8.0,  wide: true,                 tr: clawdTrack({ clock: 8, states: [[0, "tool"]] }) },
+  { st: "approval", t0: 9.3,  us: 26,   cx: 488, cy: 920, tr: clawdTrack({ states: [[0, "approval"]] }) },
+  { st: "done",     t0: 10.7, us: 40,   cx: 540, cy: 920, tr: clawdTrack({ states: [[0, "done"]] }) },
+];
+const ST_COL = { idle: COL, thinking: "#B9C6FF", tool: "#EC8F6F", approval: "#FFCC33", done: "#FFA36B" };
+const ST_RGB = { idle: "200,205,220", thinking: "140,160,255", tool: "215,119,87", approval: "255,204,51", done: "255,150,70" };
+function pips(ctx, i, col) {                             // fünf Zustände, der aktuelle in seiner Farbe
+  for (let k = 0; k < 5; k++) {
+    const x = 540 + (k - 2) * 30 - 7, y = 1336;
+    if (k === i) { ctx.fillStyle = col; ctx.fillRect(x, y, 14, 14); }
+    else if (k < i) { ctx.fillStyle = "rgba(245,242,236,0.5)"; ctx.fillRect(x + 3, y + 3, 8, 8); }
+    else { ctx.strokeStyle = "rgba(245,242,236,0.35)"; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, 12, 12); }
+  }
+}
+function sceneStates(ctx, t) {
+  let i = SC.length - 1; while (i > 0 && t < SC[i].t0) i--;
+  const c = SC[i], s = t - c.t0, done = c.st === "done", P = clawdPose(c.tr, s);
+  let [kx, ky] = kick(s, done ? 16 : 26, i), punch = 1 + 0.07 * Math.exp(-s / 0.08);
+  let ga = { idle: 0.2, thinking: 0.4, tool: 0.42, approval: 0.42 + 0.16 * Math.sin(s * 9), done: 0.34 }[c.st] + (i > 0 ? 0.35 * Math.exp(-s / 0.12) : 0);
+  let gy = c.cy || 900, gr = 380 + (c.us || 0) * 14;
+  if (done) {                                            // Brille: kleiner Stoß je 2-Pixel-Schritt, großer beim Aufsetzen
+    [0.09, 0.18, 0.27, 0.36].forEach((e, j) => { const [a, b] = kick(s - e, 6, j + 3); kx += a; ky += b; });
+    const [a, b] = kick(s - 0.45, 34, 9); kx += a; ky += b;
+    if (s >= 0.45) punch += 0.045 * Math.exp(-(s - 0.45) / 0.1);
+    ga += s < 0.45 ? 0.3 * s / 0.45 : 0.42 * Math.exp(-(s - 0.45) / 0.35);
+    gy = c.cy - 330; gr = 820;                           // Gegenlicht über dem Kopf: die schwarze Brille fällt als Silhouette
+  }
+  if (c.wide) {                                          // Totale: das ganze Gehäuse leuchtet orange, dann Fahrt auf die laufenden Beine
+    const k = E.inOutQuart(prog(s, 0.18, 0.8)), S = lerp(1.04, 3, k);
+    drawMac(ctx, [S, lerp(540, LC.cx + 60, k), lerp(1075, LC.cy + 40, k), 540 + kx, lerp(1010, 900, k) + ky],
+            { glow: ["215,119,87", Math.min(0.8, ga + 0.1)], pose: P });
+  } else {
+    const home = homeOf(stripGeo(0).right);
+    tbScene(ctx, { z: c.us / 1.5 * punch, fx: home + 18, fy: 15, ax: c.cx + kx, ay: c.cy + ky },
+            { pose: P, strip: { exp: 0 }, info: c.info, glow: [ST_RGB[c.st], ga, c.cx + kx, gy + ky, gr] });
+  }
+  if (i > 0) flashAt(ctx, s, ST_RGB[c.st], 0.3);         // der erste Schnitt ist ein Match-Cut: kein Blitz
+  if (done) flashAt(ctx, s - 0.45, "255,205,150", 0.38, 0.16);
+  if (!done) { const a = E.outCubic(prog(t, LT.cuts, 0.4)); T(ctx, "Sieh, was\nClaude Code tut.", 540, HY + (1 - a) * 24, 112, COL, { a, maxW: 940, w: 800 }); }
+  pips(ctx, i, ST_COL[c.st]);
+  popText(ctx, STATE_LABEL[c.st], 1420, 104, ST_COL[c.st], s, done ? 0.45 : 0, { maxW: 680 });   // links der TikTok-Leiste (x < 888)
+}
+
+/* ---------- 12,6 bis 15,8: Freigabe ---------- */
+const ASK_TR = clawdTrack({ states: [[0, "approval"]] });
+function sceneAsk(ctx, t) {
+  const s = t - LT.ask, [kx, ky] = kick(s, 24, 2);
+  drawMac(ctx, [1.25, 640, 860, 540 + kx, 900 + ky], { glow: ["255,190,60", 0.42 + 0.2 * Math.sin(s * 7)], pose: clawdPose(ASK_TR, s), request: true, rings: s });
+  flashAt(ctx, s, "255,204,51", 0.3);
+  HEAD(ctx, "Nie wieder\neine Freigabe\nverpassen.", t, LT.ask + 0.05, LT.feat, HY3);
+}
+
+/* ---------- 15,8 bis 21,7: Feature-Schnitte ---------- */
+const HELLO = "Hallo, Alex!";                            // Begrüßung zwischen 11 und 18 Uhr; der Name ist ein Beispiel
+const FC = [
+  { id: "error", t0: 15.8, label: "Fehler?\nSieht man.", rgb: "235,80,70",       // Tool-Fehler: X-Augen, Rauch, kleiner Hüpfer
+    tr: clawdTrack({ clock: 8, states: [[-9, "tool"], [0.22, "thinking"]], sads: [0.22] }) },
+  { id: "badge", t0: 17.1, label: "Mehrere\nSessions.", rgb: "215,119,87",         // neue Session: Zahl poppt, Glühen, hop(3)
+    tr: clawdTrack({ clock: 2, states: [[-9, "idle"]], badge: [[-9, 2], [0.35, 3]], pops: [0.35], glows: [[0.35, 1]], hops: [[0.35, 3]] }) },
+  { id: "strip", t0: 18.4, label: "Helligkeit und\nTon bleiben.", rgb: "200,205,220", tr: clawdTrack({ clock: 1, states: [[-9, "idle"]] }) },
+  { id: "hello", t0: 20.1, label: "Einmal am Tag:", rgb: "255,190,120",            // Modus .welcome ab 1,4 s: Hüpfer, Kneifen, Winken, Text neu
+    tr: clawdTrack({ clock: 1, states: [[-9, "idle"]], x0: 70, moves: [[-1.4, 0, 28, 10.6], [0, 0, 170, 14]], hops: [[0, 4]], squints: [[0, 0.9]], waves: [[0, 1.6]] }) },
+];
+function sceneFeatures(ctx, t) {
+  let i = FC.length - 1; while (i > 0 && t < FC[i].t0) i--;
+  const f = FC[i], s = t - f.t0, P = clawdPose(f.tr, s), [kx, ky] = kick(s, 24, i + 5), punch = 1 + 0.07 * Math.exp(-s / 0.08);
+  const home = homeOf(stripGeo(0).right), cut = 0.3 * Math.exp(-s / 0.12);
+  if (f.id === "error" || f.id === "badge") {
+    const us = f.id === "error" ? 26 : 20, cx = 470, cy = 930, pop = f.id === "badge" && s >= 0.35 ? 0.35 * Math.exp(-(s - 0.35) / 0.3) : 0;
+    tbScene(ctx, { z: us / 1.5 * punch, fx: home + 18, fy: 15, ax: cx + kx, ay: cy + ky },
+            { pose: P, strip: { exp: 0 }, glow: [f.rgb, 0.34 + cut + pop, cx + kx, cy + ky, 760] });
+  } else if (f.id === "strip") {                         // Helligkeit antippen 0,35 bis 0,47 s, Regler klappt auf, Wischen 0,95 bis 1,4 s
+    const exp = expandAt(s - 0.47), value = 0.45 + 0.4 * E.inOutQuart(prog(s, 0.95, 0.45)), g = stripGeo(exp);
+    const knob = g.x + 80 + Math.max(40, g.w - 126) * value;
+    const touch = s >= 0.35 && s < 0.62 ? [TBW - 256 + 96, 15, s < 0.47 ? 1 : 1 - (s - 0.47) / 0.15]
+                : s >= 0.92 && s < 1.6 ? [knob, 15, s < 1.45 ? 1 : 1 - (s - 1.45) / 0.15] : null;
+    tbScene(ctx, { z: 1000 / g.w * punch, fx: TBW, fy: 15, ax: 1040 + kx, ay: 900 + ky },   // Kamera zieht mit dem Aufklappen auf
+            { pose: P, strip: { exp, value, pressed: s >= 0.35 && s < 0.47 ? "brightness" : null }, touch, glow: [f.rgb, 0.22 + cut, 540 + kx, 900 + ky, 700] });
+  } else {                                               // Tagesgruß: 20 Zeichen je Sekunde, rechtsbündig links von Clawd
+    const tw = MEASURE(HELLO, `600 17px ${SANS}`), n = Math.min(HELLO.length, Math.floor(s * 20));
+    tbScene(ctx, { z: Math.min(6, 1000 / (tw + 100)) * punch, fx: home - tw / 2, fy: 15, ax: 540 + kx, ay: 930 + ky },
+            { pose: P, strip: { exp: 0 }, hello: HELLO.slice(0, n), glow: [f.rgb, 0.3 + cut, 540 + kx, 930 + ky, 700] });
+  }
+  flashAt(ctx, s, f.rgb, 0.28);
+  popText(ctx, f.label, HY, 112, COL, s, 0);
+}
+
+/* ---------- 21,7 bis 25,2: Taste fressen ----------
+   Totale auf drei Tasten, Schnitt auf /clear und Clawd. Tippen 0,95 bis 1,07 s, dann wie Playfield.startEat:
+   0,2 s verpixeln, Pixel fliegen 0,42 s, Clawd lehnt sich 5 pt hin und kaut 0,82 s; Ende bei 1,91 s mit hop(3),
+   Kneifen 0,5 s und Glühen 0,8; die Taste fliegt bei 2,24 s neu aus Clawd heraus. */
+const KS_TR = clawdTrack({ clock: 5, states: [[-9, "idle"]], chomps: [[1.07, 0.82]], moves: [[1.07, -5, 170, 14], [1.91, 0, 170, 14]],
+                           hops: [[1.91, 3]], squints: [[1.91, 0.5]], glows: [[1.91, 0.8]] });
+function sceneKeys(ctx, t) {
+  const s = t - LT.keys, P = clawdPose(KS_TR, s), b = s >= 0.75, sc = b ? s - 0.75 : s;
+  const [kx, ky] = kick(sc, b ? 22 : 18, b ? 11 : 12), punch = 1 + 0.06 * Math.exp(-sc / 0.08);
+  const home = homeOf(stripGeo(0).right), slots = keySlots(["/clear", "/compact", "/model"], regionOf(home));
+  const cx = b ? 700 : 900, K = eatKit(), eatT = s - 1.07;
+  const keys = (g, hm) => {
+    const from = k => hm + P.x + 18 - k.bw / 2;
+    slots.forEach((k, j) => {
+      if (j > 0) drawKey(g, k, 1, from(k), false);
+      else if (s < 1.07) drawKey(g, k, 1, from(k), s >= 0.95);           // gedrückt: heller
+      else drawKey(g, k, clamp((s - 2.24) / 0.35), from(k), false);      // kommt nach dem Fressen neu aus Clawd
+    });
+    if (eatT >= 0 && eatT < 0.84) drawEat(g, K, slots[0].slot, eatT, [hm + P.x + 18, 3 + P.hop + 13], hm + 18);
+  };
+  const touch = s >= 0.95 && s < 1.22 ? [slots[0].slot + slots[0].bw / 2, 15, s < 1.07 ? 1 : 1 - (s - 1.07) / 0.15] : null;
+  const ga = 0.22 + 0.3 * Math.exp(-sc / 0.12) + (s >= 1.91 ? 0.3 * Math.exp(-(s - 1.91) / 0.3) : 0);
+  tbScene(ctx, { z: (b ? 6.6 : 3.3) * punch, fx: b ? home - 31 : home + 18, fy: 15, ax: (b ? 540 : 995) + kx, ay: 920 + ky },   // der Strip bleibt außerhalb
+          { pose: P, strip: { exp: 0 }, keys, touch, glow: ["215,119,87", ga, cx + kx, 920 + ky, 700] });
+  flashAt(ctx, sc, "215,119,87", 0.24);
+  HEAD(ctx, "Dein Befehl.\nEine Berührung.", t, LT.keys + 0.05, LT.free);
+}
+
+/* ---------- 25,2 bis 26,8: Rückfahrt auf das Gehäuse, dann Endkarte ---------- */
+const FREE_TR = clawdTrack({ clock: 2, states: [[-9, "idle"]] });
+function sceneFree(ctx, t) {
+  const s = t - LT.free, k = E.inOutQuart(clamp(s / 0.9));
+  drawMac(ctx, [lerp(1.7, 0.98, k), lerp(900, 540, k), lerp(860, 1100, k), 540, lerp(900, 1080, k)], { pose: clawdPose(FREE_TR, s) });
+  HEAD(ctx, "Kostenlos.\nQuellcode\nöffentlich.", t, LT.free + 0.1, LT.end, HY3);
+}
+
+function clipL(ctx, t) {
+  if (t < LT.cuts) sceneHook(ctx, t);
+  else if (t < LT.ask) sceneStates(ctx, t);
+  else if (t < LT.feat) sceneAsk(ctx, t);
+  else if (t < LT.keys) sceneFeatures(ctx, t);
+  else if (t < LT.free) sceneKeys(ctx, t);
+  else sceneFree(ctx, t);
+  endcard(ctx, t, LT.end, { bg: "#0A0A0B", fg: COL, dim: "#7d7a74", accent: ORANGE }, 0, { app: true });
+}
+
+/* ================= Player ================= */
+const CLIPS = [
+  { title: "★ Launchvideo", dur: LT.dur, draw: clipL, hook: "„Deine Touch Bar.“ mit Lichtstreifen und Kamerafahrt", look: "Kinoton, Gehäuse von oben, harte Zustands-Schnitte bis zur Sonnenbrille, Feature-Schnitte", cap: "ClaudeTouch: Clawd zeigt auf deiner Touch Bar, was Claude Code tut. Nie wieder eine Freigabe verpassen. Kostenlos, Quellcode öffentlich. Von Maximilian Degen (MJY). Nur auf MacBook Pro 13\" M2 getestet. Beim ersten Start: Rechtsklick > Öffnen." },
+  { title: "A · Freigabe verpasst", dur: 19, draw: clip1, hook: "„Claude wartet. Du schaust woanders.“", look: "Warm-dunkel, Terminal und Leiste", cap: "Claude fragt nach einer Freigabe, und du siehst es nicht? Clawd zeigt es auf der Touch Bar. Kostenlos, Quellcode öffentlich. Nur auf MacBook Pro 13\" M2 getestet. Beim ersten Start: Rechtsklick > Öffnen." },
+  { title: "B · Clawd, fünf Haltungen", dur: 18, draw: clip2, hook: "„Das ist Clawd.“ (Pixel im Anschnitt)", look: "Kaltes Schwarz, Pixelgitter, Zoom-Out", cap: "Das ist Clawd. Er zeigt auf deiner Touch Bar, was Claude Code gerade tut: Idle, Denkt, Tool läuft, Freigabe nötig, Fertig. Kostenlos, Quellcode öffentlich." },
+  { title: "C · Haltung statt Icon", dur: 17, draw: clip3, hook: "„Haltung statt Icon.“ mit Clawd und Touch Bar", look: "Papierweiß, Riso-Druck, Hard-Cuts", cap: "Haltung statt Icon: Clawd lebt auf der Touch Bar. Kostenlos, Quellcode öffentlich. Von Maximilian Degen (MJY). Unabhängig, nicht von Anthropic." },
+];
+const SCALE = 2 / 3;
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const row = document.getElementById("row");
+CLIPS.forEach((c, n) => {
+  const card = document.createElement("section"); card.className = "card";
+  card.innerHTML = `<h2></h2><p class="meta"></p>
+    <div class="frame"><canvas width="${Math.round(W * SCALE)}" height="${Math.round(H * SCALE)}" aria-label="Vorschau ${c.title}"></canvas></div>
+    <div class="ctl"><button type="button" class="pp">Pause</button><input type="range" min="0" max="${c.dur * 100}" value="0" aria-label="Zeitpunkt"><time></time></div>
+    <div class="cap"><b>Caption-Vorschlag:</b> <span class="ct"></span></div>`;
+  card.querySelector("h2").textContent = c.title;
+  card.querySelector(".meta").textContent = `${c.dur} s · ${c.look} · Hook: ${c.hook}`;
+  card.querySelector(".ct").textContent = c.cap;
+  row.appendChild(card);
+  c.ctx = card.querySelector("canvas").getContext("2d");
+  c.btn = card.querySelector(".pp"); c.rng = card.querySelector("input"); c.time = card.querySelector("time");
+  c.t = 0; c.playing = true;
+  c.btn.onclick = () => { c.playing = !c.playing; c.btn.textContent = c.playing ? "Pause" : "Abspielen"; };
+  c.rng.oninput = () => { c.t = c.rng.value / 100; c.playing = false; c.btn.textContent = "Abspielen"; render(c); };
+});
+function render(c) {
+  const g = c.ctx; g.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+  g.imageSmoothingEnabled = false; g.clearRect(0, 0, W, H);
+  c.draw(g, c.t);
+  c.rng.value = c.t * 100; c.time.textContent = `${fmt(c.t)} / ${fmt(c.dur)}`;
+}
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  CLIPS.forEach(c => { if (c.playing && !document.hidden) { c.t += dt; if (c.t >= c.dur) c.t = 0; } render(c); });
+  requestAnimationFrame(loop);
+}
+document.getElementById("playall").onclick = () => CLIPS.forEach(c => { c.t = 0; c.playing = true; c.btn.textContent = "Pause"; });
+window.__seek = (n, t) => { const c = CLIPS[n]; c.playing = false; c.t = t; render(c); };
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

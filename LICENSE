@@ -1,0 +1,43 @@
+ClaudeTouch Source License
+Copyright (c) 2026 MJY
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to use,
+copy, modify, merge, publish, distribute, and/or sell copies of the Software,
+subject to the following conditions:
+
+1. Credit
+   The original author credit "MJY" and a visible link to the project
+   (https://github.com/MJY0002/ClaudeTouch) must be retained in every copy
+   or substantial portion of the Software, including modified versions and
+   products that incorporate substantial parts of the Software (for example
+   in an About / Settings / README screen or equivalent).
+
+2. Rename on modification
+   If you distribute a modified version of the Software, you must:
+   (a) give it a different product name than "ClaudeTouch" (and not a name
+       that is confusingly similar in a way that suggests it is the original);
+   (b) clearly state that it is derived from ClaudeTouch by MJY; and
+   (c) include the credit and project link required by section 1.
+
+3. No false branding
+   You may not distribute modified copies under the name "ClaudeTouch", or
+   without the credit required by section 1.
+
+4. Source notice
+   This license text (or a clear pointer to it) must be included with all
+   copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+ClaudeTouch is an independent project and is not affiliated with or endorsed
+by Anthropic. "Claude" is a trademark of Anthropic, PBC.
+
+This is not an OSI-approved open-source license. It is a custom license chosen
+by the author. This file is not legal advice.

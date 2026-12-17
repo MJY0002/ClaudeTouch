@@ -1,0 +1,74 @@
+#!/bin/sh
+# Schreibt Kontext-% und Modell in die ClaudeTouch-Session-Datei.
+# Wird als Claude-Code-statusLine genutzt (nur wenn noch keine eigene gesetzt ist,
+# oder wenn die bestehende schon auf claudetouch-statusline zeigt).
+# Liest JSON von stdin; gibt eine kurze Statuszeile aus (oder die vorherige weiter).
+# Gleiches Lock-Protokoll wie claudetouch-hook (sonst Race → korruptes/fehlendes JSON).
+
+JQ=/usr/bin/jq
+[ -x "$JQ" ] || JQ=$(command -v jq) || exit 0
+ROOT="${CLAUDETOUCH_DIR:-$HOME/Library/Application Support/ClaudeTouch}"
+DIR="$ROOT/sessions"
+mkdir -p "$DIR" || exit 0
+
+IN=$(cat)
+SID=$(printf '%s' "$IN" | "$JQ" -r '.session_id // empty' 2>/dev/null)
+[ -n "$SID" ] || { printf '%s' "$IN" | "$JQ" -r '"\(.model.display_name // "")"' 2>/dev/null; exit 0; }
+case "$SID" in *[!A-Za-z0-9-]*) exit 0;; esac
+F="$DIR/$SID.json"
+
+PCT=$(printf '%s' "$IN" | "$JQ" -r '.context_window.used_percentage // empty' 2>/dev/null)
+MODEL=$(printf '%s' "$IN" | "$JQ" -r '.model.display_name // .model.id // empty' 2>/dev/null)
+MODE=$(printf '%s' "$IN" | "$JQ" -r '.permission_mode // empty' 2>/dev/null)
+
+# Kurze Statuszeile immer ausgeben (auch wenn die Session-Datei noch fehlt)
+emit_line() {
+  if [ -n "$PCT" ] && [ -n "$MODEL" ]; then
+    printf '[%s] %s%%' "$MODEL" "$(printf '%.0f' "$PCT")"
+  elif [ -n "$MODEL" ]; then
+    printf '[%s]' "$MODEL"
+  elif [ -n "$PCT" ]; then
+    printf '%s%% context' "$(printf '%.0f' "$PCT")"
+  fi
+}
+
+if [ ! -f "$F" ]; then
+  emit_line
+  exit 0
+fi
+
+# Lock wie Hook (mkdir); nach Timeout übernehmen
+LOCK="$DIR/.$SID.lock"
+i=0
+while ! mkdir "$LOCK" 2>/dev/null; do
+  i=$((i + 1))
+  MTIME=$(stat -f %m "$LOCK" 2>/dev/null || echo 0)
+  NOWLOCK=$(date +%s)
+  if [ $((NOWLOCK - MTIME)) -gt 5 ] || [ "$i" -gt 50 ]; then
+    rmdir "$LOCK" 2>/dev/null
+  fi
+  if [ "$i" -gt 100 ]; then
+    # Statusline darf Claude Code nicht blockieren — ohne Schreibzugriff weiter
+    emit_line
+    exit 0
+  fi
+  sleep 0.02
+done
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
+OLD=$(cat "$F" 2>/dev/null)
+printf '%s' "$OLD" | "$JQ" -e 'type=="object"' >/dev/null 2>&1 || OLD='{}'
+# Kein updated-Bump: sonst wirken tote PIDs/Daemon-Geister „frisch“, und
+# Approval-Ghosts (approval ohne pending) laufen nie ab (Sessions prüft updated).
+printf '%s' "$OLD" | "$JQ" -c \
+  --arg pct "$PCT" \
+  --arg model "$MODEL" \
+  --arg mode "$MODE" '
+  .
+  + (if $pct != "" then {context_pct: ($pct | tonumber)} else {} end)
+  + (if $model != "" then {model: $model} else {} end)
+  + (if $mode != "" then {permission_mode: $mode} else {} end)
+' > "$F.tmp.$$" 2>/dev/null && mv -f "$F.tmp.$$" "$F"
+rm -f "$F.tmp.$$"
+
+emit_line

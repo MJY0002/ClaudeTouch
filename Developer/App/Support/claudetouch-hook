@@ -1,0 +1,256 @@
+#!/bin/sh
+# ClaudeTouch-Hook. Claude Code ruft ihn bei jedem Ereignis auf (JSON auf stdin).
+# Schreibt pro Session eine Statusdatei nach
+#   ~/Library/Application Support/ClaudeTouch/sessions/<session_id>.json
+# Gibt nichts aus und endet immer mit 0, beeinflusst Claude Code also nie —
+# außer bei PermissionRequest, wenn ClaudeTouch eine Entscheidung liefert.
+# Befehlstexte werden maskiert (Schlüssel/Token) und auf 300 Zeichen gekürzt.
+
+JQ=/usr/bin/jq
+[ -x "$JQ" ] || JQ=$(command -v jq) || exit 0
+DIR="${CLAUDETOUCH_DIR:-$HOME/Library/Application Support/ClaudeTouch}/sessions"
+mkdir -p "$DIR" || exit 0
+
+IN=$(cat)
+SID=$(printf '%s' "$IN" | "$JQ" -r '.session_id // empty' 2>/dev/null)
+[ -n "$SID" ] || exit 0
+case "$SID" in *[!A-Za-z0-9-]*) exit 0;; esac      # nur sichere Dateinamen
+F="$DIR/$SID.json"
+
+EV=$(printf '%s' "$IN" | "$JQ" -r '.hook_event_name // empty' 2>/dev/null)
+# Nur bekannte Claude-Code-Ereignisse (abweichende Schreibweisen von Fremd-Hosts ignorieren)
+case "$EV" in
+  SessionStart|SessionEnd|UserPromptSubmit|PreToolUse|PostToolUse|PermissionRequest|Notification|Stop|PreCompact|SubagentStart|SubagentStop) ;;
+  *) exit 0 ;;
+esac
+
+if [ "$EV" = "SessionEnd" ]; then rm -f "$F"; exit 0; fi
+
+# Kurze Sperre gegen gleichzeitige Hooks derselben Session (verwaistes Lock nach Absturz übernehmen).
+# Nie ohne Lock weiterschreiben — früher: break nach Timeout → Race/korruptes JSON.
+LOCK="$DIR/.$SID.lock"
+i=0
+while ! mkdir "$LOCK" 2>/dev/null; do
+  i=$((i + 1))
+  MTIME=$(stat -f %m "$LOCK" 2>/dev/null || echo 0)
+  NOW=$(date +%s)
+  # Lock >5 s alt oder nach ~1 s Warten: übernehmen und erneut versuchen
+  if [ $((NOW - MTIME)) -gt 5 ] || [ "$i" -gt 50 ]; then
+    rmdir "$LOCK" 2>/dev/null
+  fi
+  # Harte Obergrenze (~5 s): Lock erzwingen, damit Hooks nicht ewig spinnten
+  if [ "$i" -gt 250 ]; then
+    mkdir "$LOCK" 2>/dev/null || true
+    break
+  fi
+  sleep 0.02
+done
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
+# PID: lieber den echten Session-Prozess mit --session-id, nie bg-spare / bg-pty-host
+PID=$PPID
+if command -v pgrep >/dev/null 2>&1; then
+  REAL=$(pgrep -f -- "--session-id ${SID}" 2>/dev/null | head -n 1)
+  [ -n "$REAL" ] && PID=$REAL
+fi
+CMD=$(ps -o command= -p "$PID" 2>/dev/null | tr -d '\n')
+case "$CMD" in
+  *bg-spare*|*bg-pty-host*|*daemon\ run*)
+    # Vorherige gute PID behalten, falls vorhanden
+    OLD_PID=$(cat "$F" 2>/dev/null | "$JQ" -r '.pid // empty' 2>/dev/null)
+    if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+      OLD_CMD=$(ps -o command= -p "$OLD_PID" 2>/dev/null)
+      case "$OLD_CMD" in
+        *bg-spare*|*bg-pty-host*|*daemon\ run*|grok-agents*|cursor-agent*) ;;
+        *) PID=$OLD_PID; CMD=$OLD_CMD ;;
+      esac
+    fi
+    ;;
+esac
+
+TTY=$(ps -o tty= -p "$PID" 2>/dev/null | tr -d ' ')
+KIND=${CLAUDE_CODE_SESSION_KIND:-}
+# Hintergrund-Agent: eigene Session-ID + --agent, oder Session-Kind bg
+AGENT=0
+case "$CMD" in *"--session-id ${SID}"*"--agent"*|*"--agent"*"--session-id ${SID}"*) AGENT=1 ;; esac
+[ "$KIND" = "bg" ] && case "$CMD" in *"--session-id"*) AGENT=1 ;; esac
+LAUNCHED_BY=${CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS:-}
+
+OLD=$(cat "$F" 2>/dev/null)
+printf '%s' "$OLD" | "$JQ" -e 'type=="object"' >/dev/null 2>&1 || OLD='{}'
+NOW=$(date +%s)
+
+printf '%s' "$IN" | "$JQ" -c \
+  --argjson old "$OLD" \
+  --arg pid "$PID" \
+  --arg tty "$TTY" \
+  --argjson now "$NOW" \
+  --arg kind "$KIND" \
+  --argjson agent "$AGENT" \
+  --arg launched_by "$LAUNCHED_BY" '
+  def mask:
+    if type == "string" then
+        gsub("(?<k>(bearer|basic|token)\\s+)[A-Za-z0-9._~+/=-]{6,}"; "\(.k)[REDACTED_SECRET]"; "i")
+      | gsub("(?<k>(password|passwd|pwd|token|secret|api[_-]?key|authorization)\\s*[=:]\\s*)(?!(bearer|basic|token)\\s)[^\\s\"]+"; "\(.k)[REDACTED_SECRET]"; "i")
+      | gsub("sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{30,}"; "[REDACTED_SECRET]")
+      | if length > 300 then .[0:300] + "…" else . end
+    else . end;
+  def summary:
+    (.tool_input // {}) as $t
+    | ($t.command // $t.file_path // $t.path // $t.pattern // $t.url // $t.description // $t.prompt // $t.plan // "")
+    | tostring | mask;
+  def is_limit_msg:
+    test("usage\\s*limit\\s*reached|hit\\s*your\\s*.*limit|rate\\s*limit|5-hour\\s*limit|kontingent|ausgelastet|erschöpft|quota\\s*(reached|exceeded)|limit\\s*reached"; "i")
+      and (test("usage\\s*limit\\s*reset|limit\\s*has\\s*reset"; "i") | not);
+  def is_limit_reset_msg:
+    test("usage\\s*limit\\s*reset|limit\\s*has\\s*reset"; "i");
+  . as $in
+  | ($old.active_agents // {}) as $agents
+  | ($old.usage_limited // false) as $was_limited
+  | $old + {
+      session_id: $in.session_id,
+      cwd: ($in.cwd // $old.cwd),
+      pid: ($pid | tonumber),
+      tty: $tty,
+      event: $in.hook_event_name,
+      updated: $now,
+      transcript_path: ($in.transcript_path // $old.transcript_path // null),
+      permission_mode: ($in.permission_mode // $old.permission_mode // null),
+      session_kind: (if $kind != "" then $kind else ($old.session_kind // null) end),
+      agent_session: (($agent == 1) or ($old.agent_session // false)),
+      launched_by: (if $launched_by != "" and $launched_by != "," then $launched_by else ($old.launched_by // null) end)
+    }
+  + ( if   $in.hook_event_name == "SessionStart"     then {state: "idle", started: $now, tool: null, detail: null, error: false, plan_exit: false, ask_user: false, usage_limited: false, notification: null, source: ($in.source // null)}
+      elif $in.hook_event_name == "UserPromptSubmit" then {state: "thinking", task_started: $now, tool: null, detail: null, error: false, plan_exit: false, ask_user: false}
+      elif $in.hook_event_name == "PreToolUse"       then {state: "tool", tool: $in.tool_name, detail: ($in | summary), plan_exit: false, ask_user: false}
+      elif $in.hook_event_name == "PostToolUse"      then {state: "thinking", plan_exit: false, ask_user: false,
+             error: ( ($in.tool_response | type) == "object"
+                      and (($in.tool_response.is_error // false) or ($in.tool_response.interrupted // false)) )}
+      elif $in.hook_event_name == "PermissionRequest" then {
+             state: "approval",
+             tool: $in.tool_name,
+             detail: ($in | summary),
+             plan_exit: ($in.tool_name == "ExitPlanMode"),
+             ask_user: ($in.tool_name == "AskUserQuestion")
+           }
+      elif $in.hook_event_name == "Notification" then
+             (($in.message // "") | mask) as $m
+             # Limit erreicht: sticky usage_limited — sonst setzen PostToolUse/usw. wieder thinking.
+             | if ($m | is_limit_msg) then
+                 {state: "idle", error: true, tool: null, detail: $m, plan_exit: false, ask_user: false, notification: $m, task_started: null, usage_limited: true}
+               elif ($m | is_limit_reset_msg) then
+                 {usage_limited: false, error: false, notification: $m, detail: $m}
+               # Nur klare Freigabe-Hinweise → approval. „plan“ allein war zu breit (Sticky-Ghosts).
+               elif ($m | test("permission|berechtigung|approv|needs\\s*your\\s*(approval|permission)|warte[nt]?\\s*auf\\s*(freigabe|bestätigung)"; "i")) then {state: "approval", notification: $m}
+               else {notification: $m} end
+      elif $in.hook_event_name == "PreCompact"       then {state: "compacting"}
+      elif $in.hook_event_name == "Stop"             then {state: "done", finished: $now, plan_exit: false, ask_user: false}
+      elif $in.hook_event_name == "SubagentStart" then
+             (($in.agent_id // "") | tostring) as $aid
+             | {agent_type: ($in.agent_type // null),
+                active_agents: (if $aid == "" then $agents else ($agents + {($aid): {type: ($in.agent_type // ""), started: $now}}) end),
+                subagent_count: ((if $aid == "" then $agents else ($agents + {($aid): true}) end) | length)}
+      elif $in.hook_event_name == "SubagentStop" then
+             (($in.agent_id // "") | tostring) as $aid
+             | (($agents | if $aid == "" then . else del(.[$aid]) end)) as $next
+             | {active_agents: $next, subagent_count: ($next | length),
+                agent_type: ($in.agent_type // $old.agent_type // null)}
+      else {} end )
+  # Sticky Limit: aktive Events dürfen usage_limited nicht wieder zu thinking/tool machen
+  # (kein jq-IN(…): Apple jq 1.7 kennt IN/5 nicht)
+  | if (.usage_limited == true) and (
+        $in.hook_event_name == "UserPromptSubmit"
+        or $in.hook_event_name == "PreToolUse"
+        or $in.hook_event_name == "PostToolUse"
+        or $in.hook_event_name == "PreCompact"
+        or $in.hook_event_name == "PermissionRequest"
+      ) then
+      . + {state: "idle", error: true, tool: null, task_started: null, plan_exit: false, ask_user: false,
+           detail: (.detail // .notification // "Usage limit reached"),
+           notification: (.notification // .detail // "Usage limit reached")}
+    elif (.usage_limited == true) and ($in.hook_event_name == "Stop") then
+      . + {error: true}
+    elif ($was_limited == true) and (.usage_limited != false) and ((.notification // "") | is_limit_msg) then
+      . + {usage_limited: true}
+    else . end
+' > "$F.tmp.$$" 2>/dev/null && mv -f "$F.tmp.$$" "$F"
+rm -f "$F.tmp.$$"
+
+# Fertige reine Hintergrund-Agenten-Sessions wegräumen (kein eigener Funke mehr)
+if [ "$EV" = "Stop" ] && [ "$AGENT" = "1" ]; then
+  rm -f "$F"
+fi
+
+# Lock sofort nach dem JSON-Schreiben freigeben. PermissionRequest wartet bis ~90 s —
+# mit gehaltenem Lock blockiert statusline, und nach 5 s übernimmt ein anderer den
+# Lock; EXIT würde dann fremde Locks löschen.
+rmdir "$LOCK" 2>/dev/null
+trap - EXIT
+
+# Freigabe: auf Entscheidung von ClaudeTouch warten (Touch-Bar-Schilder ✓/✗/Immer).
+# Ohne Antwort nach WAIT Sekunden: keine Ausgabe → Claude Code zeigt den normalen Dialog.
+if [ "$EV" = "PermissionRequest" ]; then
+  ROOT="${CLAUDETOUCH_DIR:-$HOME/Library/Application Support/ClaudeTouch}"
+  PENDING="$ROOT/pending"
+  DECISIONS="$ROOT/decisions"
+  mkdir -p "$PENDING" "$DECISIONS"
+  rm -f "$DECISIONS/$SID"
+  # Pending VOR dem Warten — App kann isWaiting sofort sehen (Session-JSON liegt schon)
+  printf '%s' "$IN" > "$PENDING/$SID"
+  WAIT=${CLAUDETOUCH_WAIT:-90}
+  n=0
+  while [ "$n" -lt $((WAIT * 5)) ]; do
+    if [ -f "$DECISIONS/$SID" ]; then
+      D=$(tr -d ' \n\r\t' < "$DECISIONS/$SID")
+      REQ=$(cat "$PENDING/$SID" 2>/dev/null || echo '{}')
+      rm -f "$DECISIONS/$SID" "$PENDING/$SID"
+      case "$D" in
+        allow|always)
+          TOOL=$(printf '%s' "$REQ" | "$JQ" -r '.tool_name // empty' 2>/dev/null)
+          INPUT=$(printf '%s' "$REQ" | "$JQ" -c '.tool_input // {}' 2>/dev/null)
+          [ -n "$INPUT" ] || INPUT='{}'
+          # Immer: erste addRules-Suggestion übernehmen, sonst Regel für dieses Tool
+          if [ "$D" = "always" ]; then
+            PERMS=$(printf '%s' "$REQ" | "$JQ" -c '
+              (.permission_suggestions // []) as $s
+              | ($s | map(select(.type == "addRules")) | .[0]) as $first
+              | if $first != null then [$first]
+                else [{type:"addRules", behavior:"allow", destination:"localSettings",
+                       rules:[{toolName:(.tool_name // "Bash")}]}]
+                end
+            ' 2>/dev/null)
+            [ -n "$PERMS" ] || PERMS='[]'
+          else
+            PERMS='[]'
+          fi
+          # ExitPlanMode / AskUserQuestion: allow braucht updatedInput
+          if [ "$TOOL" = "ExitPlanMode" ] || [ "$TOOL" = "AskUserQuestion" ]; then
+            printf '%s\n' "$INPUT" "$PERMS" | "$JQ" -cs '
+              .[0] as $input | .[1] as $perms
+              | {hookSpecificOutput:{hookEventName:"PermissionRequest",
+                  decision:({behavior:"allow", updatedInput:$input}
+                    + (if ($perms|length) > 0 then {updatedPermissions:$perms} else {} end))}}
+            '
+          elif [ "$D" = "always" ]; then
+            printf '%s\n' "$PERMS" | "$JQ" -c '
+              . as $perms
+              | {hookSpecificOutput:{hookEventName:"PermissionRequest",
+                  decision:{behavior:"allow", updatedPermissions:$perms}}}
+            '
+          else
+            printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
+          fi
+          ;;
+        *)
+          printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Abgelehnt über ClaudeTouch"}}}'
+          ;;
+      esac
+      exit 0
+    fi
+    sleep 0.2
+    n=$((n + 1))
+  done
+  rm -f "$PENDING/$SID"
+fi
+
+exit 0
